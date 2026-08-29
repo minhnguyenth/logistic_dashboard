@@ -82,8 +82,9 @@ def test_performance_population_excludes_exception_transit_and_canceled(db):
 
 
 def test_delivery_days_differs_by_population_which_is_why_the_flag_exists(db):
-    # Averaging delivery_days unfiltered silently includes `exception` rows and
-    # reports 3.83 days. The performance population reports 3.69.
+    # Average delivery time reports the unfiltered 3.83 over 370 arrivals; the
+    # on-time rate uses the narrower 359-order performance population, which
+    # would give 3.69. Both are asserted so neither can drift into the other.
     filtered, unfiltered = query(
         db,
         """

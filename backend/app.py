@@ -8,12 +8,17 @@ order; everything else falls through to the built React bundle.
 
 from fastapi import FastAPI
 
+from backend.analytics.routes import router as analytics_router
+
 app = FastAPI(title="Logistics Intelligence API")
 
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+app.include_router(analytics_router)
 
 
 # Relative to the project root, matching Vercel's working directory. Declared

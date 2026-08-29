@@ -47,10 +47,13 @@ CREATE INDEX IF NOT EXISTS logistics_orders_status_idx     ON logistics_orders (
 --                            All five statuses stay visible in the dashboard's
 --                            reconciliation row so the totals still add up.
 --   delivery_days            actual transit time whenever a delivery happened,
---                            including `exception` rows. Metrics that report
---                            delivery time MUST filter on
---                            is_performance_completed; averaging this column
---                            unfiltered yields 3.83 days instead of 3.69.
+--                            including `exception` rows. Average delivery time
+--                            is reported over this whole population (370 rows,
+--                            3.83 days), which is deliberately wider than
+--                            is_performance_completed (359 rows, 3.69). Each
+--                            metric publishes its own sample size so the two
+--                            populations are visible side by side rather than
+--                            silently different.
 DROP VIEW IF EXISTS logistics_orders_enriched;
 
 CREATE VIEW logistics_orders_enriched AS

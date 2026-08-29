@@ -65,9 +65,10 @@ Manual verification against Neon:
 psql "$DATABASE_DIRECT_URL" -c \
   "SELECT count(*) AS orders,
           count(*) FILTER (WHERE is_performance_completed) AS completed,
-          round(avg(delivery_days) FILTER (WHERE is_performance_completed), 2) AS avg_days
+          count(*) FILTER (WHERE delivery_days IS NOT NULL) AS delivered_at_all,
+          round(avg(delivery_days), 2) AS avg_days
    FROM logistics_orders_enriched"
--- expected: 400 | 359 | 3.69
+-- expected: 400 | 359 | 370 | 3.83
 ```
 
 ### Derived fields live in one place
@@ -84,9 +85,18 @@ query tool cannot disagree about what "late" means:
 
 `exception`, `in_transit` and `canceled` are excluded from the performance
 population but stay visible in the dashboard's reconciliation row, so the 400
-total still adds up. Averaging `delivery_days` *without* filtering on
-`is_performance_completed` yields 3.83 days instead of 3.69 — a test asserts
-both numbers so the distinction cannot quietly collapse.
+total still adds up.
+
+Two populations are in play, deliberately:
+
+| Metric | Population | Value |
+| --- | --- | --- |
+| On-time rate | `is_performance_completed` — delivered + delayed | 359 orders, 84.68% |
+| Average delivery time | every order that arrived, `exception` included | 370 orders, 3.83 days |
+
+They differ, so every metric publishes its own denominator and sample size and
+the KPI cards show them. A test asserts both numbers straight from the view, so
+the distinction cannot quietly collapse into one.
 
 ### Read-only enforcement
 
@@ -100,6 +110,41 @@ startup parameter in options". A direct PostgreSQL accepts it happily, so that
 mistake passes every local test and fails only once deployed.
 `test_read_only_enforcement_survives_the_pooled_endpoint` runs against the
 pooled URL specifically to catch it.
+
+## Analytics
+
+`GET /api/meta` — dataset anchor, metric definitions, filter values, guardrail
+threshold. The UI reads the anchor from here rather than hardcoding it.
+
+`GET /api/dashboard` — KPIs and chart datasets. Accepts `window`, `date_from`,
+`date_to`, `region`, `carrier`. Deliberately **not** `status`: status is the
+measure the delivery KPIs are built from, so filtering by it would zero the
+delayed count and flatten the delay-rate chart.
+
+### One computation path
+
+`backend/analytics/metrics.py` holds every metric expression. The dashboard is a
+list of fixed `QuerySpec`s executed by the same `run_query` the AI layer will
+call in ticket 6, so a KPI card and a chat answer to the same question cannot
+disagree. Two tests enforce this: one compares dashboard output against direct
+Query Tool calls, the other asserts no metric expression appears in the route or
+dashboard modules at all.
+
+### Safe query construction
+
+A `QuerySpec` is Pydantic with enum-only metric, dimension and grain. The
+compiler maps enums to fixed identifiers and binds every value as a parameter,
+so nothing a caller supplies — including a language model — reaches SQL as text.
+A test compiles a filter value of `'; DROP TABLE logistics_orders; --` and
+asserts it appears in the parameters and never in the statement.
+
+### Sample-size guardrail
+
+Rate metrics carry the completed-order count behind each value. Groups below
+**20** completed orders are returned and flagged `low_confidence`, but excluded
+from `headline`. This matters for a question the spec names explicitly: GLS has
+the highest raw delay rate in this dataset on **7** completed orders, while the
+volume-qualified answer is USPS at 46. Both are reported; only the second leads.
 
 ## Tests
 
