@@ -190,6 +190,26 @@ def apply_schema(connection: psycopg.Connection) -> None:
         cursor.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
 
 
+VERIFY_SQL = "SELECT count(*), min(order_date), max(order_date) FROM logistics_orders"
+
+
+def verify_load(connection: psycopg.Connection, expected_rows: int) -> tuple[int, date, date]:
+    """Read back what landed.
+
+    The row count catches a partial load. The last order date is the dataset
+    anchor every relative window in the product resolves against — "last month"
+    means December 2025 because of this value — so it is reported rather than
+    assumed.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(VERIFY_SQL)
+        count, first, last = cursor.fetchone()
+
+    if count != expected_rows:
+        raise SeedError(f"expected {expected_rows} orders after seeding, found {count}")
+    return count, first, last
+
+
 def seed(connection: psycopg.Connection, rows: Iterable[OrderRow]) -> int:
     payload = [astuple(row) for row in rows]
     with connection.cursor() as cursor:
@@ -225,8 +245,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         apply_schema(connection)
         count = seed(connection, rows)
         connection.commit()
+        loaded, first, last = verify_load(connection, count)
 
     print(f"Applied schema and upserted {count} orders from {args.csv}")
+    print(f"Verified {loaded} rows in logistics_orders, {first} to {last}")
+    print(f"Dataset anchor is {last} — every relative window resolves against it")
     return 0
 
 

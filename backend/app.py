@@ -1,14 +1,22 @@
-"""FastAPI application — the single Vercel Function for this project.
+"""FastAPI application.
 
-Vercel's FastAPI preset serves the whole app from one function and routes every
-request to it, so no `vercel.json` rewrite is involved. API routes carry the
-`/api` prefix and take priority over frontend files regardless of declaration
-order; everything else falls through to the built React bundle.
+Deployment splits the two surfaces. `vercel.json` rewrites `/api/:path*` to the
+Python function at `api/index.py`, which re-exports this app, and everything
+else to `/index.html` from the static build in `web/dist`. So in production
+FastAPI only ever sees `/api/*`.
+
+`app.frontend()` below still serves the built bundle when the app runs on its
+own — `uvicorn backend.app:app` gives the whole product on one port locally,
+matching the deployed paths without needing the Vercel CLI.
+
+API routes carry the `/api` prefix and take priority over the frontend mount
+regardless of declaration order.
 """
 
 from fastapi import FastAPI
 
 from backend.analytics.routes import router as analytics_router
+from backend.forecasting.routes import router as forecasting_router
 
 app = FastAPI(title="Logistics Intelligence API")
 
@@ -19,6 +27,7 @@ def health() -> dict[str, str]:
 
 
 app.include_router(analytics_router)
+app.include_router(forecasting_router)
 
 
 # Relative to the project root, matching Vercel's working directory. Declared

@@ -1,7 +1,7 @@
 import { Suspense, lazy, useMemo } from 'react'
 
-import type { QueryResult, ResultRow } from '../api/types'
-import { formatValue, readTheme } from '../lib/format'
+import type { ForecastResult, QueryResult, ResultRow } from '../api/types'
+import { formatValue, readTheme, type ChartTheme } from '../lib/format'
 
 /**
  * Plotly is ~380 kB gzipped — larger than the rest of the app several times
@@ -19,6 +19,62 @@ const Plot = lazy(async () => {
 const FONT = { family: 'ui-monospace, "SF Mono", Menlo, monospace', size: 11 }
 const CONFIG = { displayModeBar: false, responsive: true }
 
+/** The layout every chart starts from. One definition, so the two callers
+ *  cannot drift apart on margins, axes or hover styling. */
+function baseLayout(theme: ChartTheme, height: number) {
+  return {
+    height,
+    margin: { l: 52, r: 16, t: 8, b: 40 },
+    paper_bgcolor: 'transparent',
+    plot_bgcolor: 'transparent',
+    font: { ...FONT, color: theme.textSecondary },
+    xaxis: {
+      automargin: true,
+      showgrid: false,
+      zeroline: false,
+      linecolor: theme.border,
+      tickfont: FONT,
+    },
+    yaxis: {
+      automargin: true,
+      gridcolor: theme.border,
+      zeroline: false,
+      linewidth: 0,
+      tickfont: FONT,
+    },
+    showlegend: false,
+    hoverlabel: {
+      bgcolor: theme.text,
+      bordercolor: theme.text,
+      font: { ...FONT, color: theme.page },
+    },
+    bargap: 0.35,
+  }
+}
+
+/** Suspense boundary plus the lazily loaded Plot, shared by both charts. */
+function ChartFrame({
+  data,
+  layout,
+  height,
+}: {
+  data: unknown
+  layout: unknown
+  height: number
+}) {
+  return (
+    <Suspense fallback={<div className="chart__loading" style={{ height }} aria-busy="true" />}>
+      <Plot
+        data={data as never}
+        layout={layout as never}
+        config={CONFIG}
+        style={{ width: '100%', height }}
+        useResizeHandler
+      />
+    </Suspense>
+  )
+}
+
 /** Fixed slot order, assigned by entity and never cycled. A 9th series folds
  *  into "Other" rather than reusing a hue that already means something. */
 const SERIES_COLORS = [
@@ -32,6 +88,9 @@ const SERIES_COLORS = [
   '#e34948',
 ]
 const MAX_SERIES = SERIES_COLORS.length
+
+/** Slot 2 of the categorical order, so a forecast never wears the observed hue. */
+const FORECAST_COLOR = SERIES_COLORS[1]
 
 function groupBySeries(rows: ResultRow[]): Map<string, ResultRow[]> {
   const groups = new Map<string, ResultRow[]>()
@@ -56,34 +115,7 @@ export function PlotlyChart({ result, height = 240 }: { result: QueryResult; hei
 
   const { data, layout } = useMemo(() => {
     const unit = explainability.unit
-    const base = {
-      height,
-      margin: { l: 52, r: 16, t: 8, b: 40 },
-      paper_bgcolor: 'transparent',
-      plot_bgcolor: 'transparent',
-      font: { ...FONT, color: theme.textSecondary },
-      xaxis: {
-        automargin: true,
-        showgrid: false,
-        zeroline: false,
-        linecolor: theme.border,
-        tickfont: FONT,
-      },
-      yaxis: {
-        automargin: true,
-        gridcolor: theme.border,
-        zeroline: false,
-        linewidth: 0,
-        tickfont: FONT,
-      },
-      showlegend: false,
-      hoverlabel: {
-        bgcolor: theme.text,
-        bordercolor: theme.text,
-        font: { ...FONT, color: theme.page },
-      },
-      bargap: 0.35,
-    }
+    const base = baseLayout(theme, height)
 
     if (chart.chart_type === 'line') {
       // A real date axis: Plotly labels by the spacing of the data, so a weekly
@@ -190,15 +222,64 @@ export function PlotlyChart({ result, height = 240 }: { result: QueryResult; hei
     return <p className="chart__empty">No orders match these filters.</p>
   }
 
-  return (
-    <Suspense fallback={<div className="chart__loading" style={{ height }} aria-busy="true" />}>
-      <Plot
-        data={data as never}
-        layout={layout as never}
-        config={CONFIG}
-        style={{ width: '100%', height }}
-        useResizeHandler
-      />
-    </Suspense>
-  )
+  return <ChartFrame data={data} layout={layout} height={height} />
+}
+
+
+/**
+ * Historical demand and its forecast on one axis. Kept in this module so every
+ * Plotly layout decision stays in one place, per the wrapper's remit.
+ *
+ * The forecast trace repeats the final observed month so the two lines meet,
+ * and is dashed — a projection should not look like a measurement.
+ */
+export function ForecastChart({ result, height = 260 }: { result: ForecastResult; height?: number }) {
+  const theme = useMemo(() => readTheme(), [])
+
+  const { data, layout } = useMemo(() => {
+    const lastObserved = result.history.at(-1)
+    const bridge = lastObserved ? [lastObserved] : []
+
+    return {
+      data: [
+        {
+          type: 'scatter',
+          mode: 'lines+markers',
+          name: 'Observed',
+          x: result.history.map((point) => point.month),
+          y: result.history.map((point) => point.quantity),
+          line: { width: 2, color: theme.accent },
+          marker: { size: 7, color: theme.accent },
+          hovertemplate: 'Observed<br>%{x|%b %Y}<br>%{y} units<extra></extra>',
+        },
+        {
+          type: 'scatter',
+          mode: 'lines+markers',
+          name: `Forecast (${result.method})`,
+          x: [...bridge.map((p) => p.month), ...result.forecast.map((p) => p.month)],
+          y: [
+            ...bridge.map((p) => p.quantity),
+            ...result.forecast.map((p) => p.forecast_quantity),
+          ],
+          line: { width: 2, color: FORECAST_COLOR, dash: 'dot' },
+          marker: { size: 7, color: FORECAST_COLOR, symbol: 'circle-open' },
+          hovertemplate: 'Forecast<br>%{x|%b %Y}<br>%{y:.1f} units<extra></extra>',
+        },
+      ],
+      layout: {
+        ...baseLayout(theme, height),
+        xaxis: { ...baseLayout(theme, height).xaxis, type: 'date' },
+        yaxis: {
+          ...baseLayout(theme, height).yaxis,
+          // Axis label comes from the response's chart descriptor rather
+          // than being hardcoded here.
+          title: { text: result.chart.y, font: { ...FONT, size: 10 } },
+        },
+        showlegend: true,
+        legend: { orientation: 'h', y: -0.22, font: FONT },
+      },
+    }
+  }, [result, height, theme])
+
+  return <ChartFrame data={data} layout={layout} height={height} />
 }

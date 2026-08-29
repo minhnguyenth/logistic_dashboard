@@ -1,6 +1,12 @@
 import { vi } from 'vitest'
 
-import type { DashboardResponse, MetaResponse, OrdersPage, QueryResult } from '../api/types'
+import type {
+  DashboardResponse,
+  ForecastResult,
+  MetaResponse,
+  OrdersPage,
+  QueryResult,
+} from '../api/types'
 
 export const META: MetaResponse = {
   dataset: {
@@ -121,12 +127,55 @@ export const ORDERS: OrdersPage = {
   pagination: { page: 1, page_size: 25, total_rows: 400, total_pages: 16 },
 }
 
+export const FORECAST: ForecastResult = {
+  requested_target: 'CRAYON',
+  requested_target_type: 'category',
+  resolved_target: 'CRAYON',
+  resolved_target_type: 'category',
+  horizon: 4,
+  window: 3,
+  method: '3-month moving average',
+  history: [
+    { month: '2025-10-01', quantity: 14 },
+    { month: '2025-11-01', quantity: 4 },
+    { month: '2025-12-01', quantity: 16 },
+  ],
+  forecast: [
+    { month: '2026-01-01', forecast_quantity: 11.33, buffer_units: 1.7, recommended_inventory: 13.03 },
+    { month: '2026-02-01', forecast_quantity: 10.44, buffer_units: 1.57, recommended_inventory: 12.01 },
+  ],
+  recommendation: {
+    buffer_pct: 15,
+    total_forecast: 21.77,
+    total_recommended: 25.04,
+    text: 'Plan about 25 units of CRAYON across the next 4 months — 22 forecast plus a 15% buffer.',
+  },
+  methodology:
+    'Monthly order quantity for CRAYON (category), zero-filled. Forecast by a trailing 3-month moving average.',
+  fallback: null,
+  chart: { chart_type: 'line', x: 'month', y: 'quantity', series: 'observed_vs_forecast' },
+}
+
+export const SKU_FALLBACK_FORECAST: ForecastResult = {
+  ...FORECAST,
+  requested_target: 'CRAYON-0008',
+  requested_target_type: 'sku',
+  fallback: {
+    requested_target: 'CRAYON-0008',
+    observed_months: 2,
+    required_months: 6,
+    reason:
+      "CRAYON-0008 has orders in 2 of the dataset's months, below the 6 needed for a SKU-level forecast. Forecasting its product category, CRAYON, instead.",
+  },
+}
+
 /** Route mocked responses by path, so a component under test hits the real client. */
 export function mockApi(overrides: Record<string, unknown> = {}) {
   const routes: Record<string, unknown> = {
     '/api/meta': META,
     '/api/dashboard': DASHBOARD,
     '/api/orders': ORDERS,
+    '/api/forecast': FORECAST,
     ...overrides,
   }
   const fetchMock = vi.fn(async (url: string) => {

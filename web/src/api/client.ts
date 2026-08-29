@@ -1,5 +1,7 @@
 import type {
   DashboardFilters,
+  ForecastRequest,
+  ForecastResult,
   DashboardResponse,
   HealthResponse,
   MetaResponse,
@@ -47,6 +49,13 @@ export function dashboardPath(filters: DashboardFilters): string {
 export function ordersPath(page: number, pageSize: number, filters: OrderFilters): string {
   return `/api/orders${query({ page, page_size: pageSize, ...filters })}`
 }
+
+export function forecastPath(request: ForecastRequest): string {
+  return `/api/forecast${query({ ...request })}`
+}
+
+export const fetchForecast = (request: ForecastRequest) =>
+  get<ForecastResult>(forecastPath(request))
 
 export const fetchHealth = () => get<HealthResponse>(HEALTH_PATH)
 export const fetchMeta = () => get<MetaResponse>(META_PATH)

@@ -152,3 +152,21 @@ def test_read_only_enforcement_survives_the_pooled_endpoint(pooled_url, monkeypa
     with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
         with runtime_connection() as connection, connection.cursor() as cursor:
             cursor.execute("CREATE TEMP TABLE probe_read_only (i int)")
+
+
+def test_seed_verification_reports_the_row_count_and_the_anchor(seeded_database):
+    from scripts.seed_db import verify_load
+
+    with psycopg.connect(seeded_database) as connection:
+        count, first, last = verify_load(connection, TOTAL_ORDERS)
+
+    assert count == TOTAL_ORDERS
+    assert (first.isoformat(), last.isoformat()) == ("2025-01-01", "2025-12-30")
+
+
+def test_seed_verification_catches_a_partial_load(seeded_database):
+    from scripts.seed_db import SeedError, verify_load
+
+    with psycopg.connect(seeded_database) as connection:
+        with pytest.raises(SeedError, match="found 400"):
+            verify_load(connection, expected_rows=999)

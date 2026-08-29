@@ -109,3 +109,55 @@ export interface OrderFilters {
   product_category: string
   warehouse: string
 }
+
+export interface HistoryPoint {
+  month: string
+  quantity: number
+}
+
+export interface ForecastPoint {
+  month: string
+  forecast_quantity: number
+  buffer_units: number
+  recommended_inventory: number
+}
+
+export interface ForecastResult {
+  requested_target: string
+  requested_target_type: 'category' | 'sku'
+  resolved_target: string
+  resolved_target_type: 'category' | 'sku'
+  horizon: number
+  window: number
+  method: string
+  history: HistoryPoint[]
+  forecast: ForecastPoint[]
+  recommendation: {
+    buffer_pct: number
+    total_forecast: number
+    total_recommended: number
+    text: string
+  }
+  methodology: string
+  fallback: {
+    requested_target: string
+    observed_months: number
+    required_months: number
+    reason: string
+  } | null
+  chart: ForecastChartConfig
+}
+
+export interface ForecastChartConfig {
+  chart_type: 'line'
+  x: string
+  y: string
+  series: string
+}
+
+export interface ForecastRequest {
+  target_type: 'category' | 'sku'
+  target: string
+  horizon: number
+  buffer_pct: number
+}

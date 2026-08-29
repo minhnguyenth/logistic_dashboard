@@ -195,6 +195,34 @@ worst adjacent pair is ΔE 10.3 under protanopia and 18.7 with normal vision.
 Amber and salmon sit below 3:1 on white by design — every chart using them
 carries direct labels, so colour never carries meaning alone.
 
+`GET /api/forecast` — demand forecast and inventory recommendation. Parameters:
+`target`, `target_type` (`category` | `sku`), `horizon` (1–12, default 4),
+`buffer_pct` (default 15).
+
+### Forecasting
+
+Monthly order quantity, zero-filled — a month with no orders is real
+information, and dropping it would make a trailing average silently average the
+wrong months. Forecast by a **trailing 3-month moving average**, each forecast
+month feeding the next window.
+
+A moving average rather than a fitted trend: twelve monthly points per category
+is too few for a trend line to report anything but noise, and the dataset's
+outsized first month would drag a regression toward zero.
+
+**Every SKU request falls back to its category, and says so.** The threshold is
+6 months with orders; across 355 SKUs in 400 rows the busiest appears in 3. The
+response carries the requested target, what it resolved to, how many months were
+observed, and the reason in prose.
+
+`recommended_inventory = forecast_quantity × (1 + buffer_pct/100)`.
+
+Target names match case-insensitively and resolve to the canonical spelling,
+since ticket 6's model will repeat whatever the user typed.
+
+The tool never touches the language model, so forecasting keeps working when
+Gemini is unreachable.
+
 ## Tests
 
 ```bash
@@ -217,11 +245,20 @@ additionally needs `DATABASE_URL` (the pooled endpoint) and skips without it.
 
 ## Deployment
 
-Vercel deploys the built React app from `web/dist` and exposes the FastAPI app
-through `api/index.py`. The API routes already include the `/api` prefix, so the
-static frontend can call the same relative paths locally and in production.
-There is no `vercel.json` rewrite — a rewrite would hand the function the
-*destination* path and every API route would 404.
+`vercel.json` routes the two surfaces separately:
+
+| source | destination |
+| --- | --- |
+| `/api/:path*` | `api/index.py`, which re-exports `backend.app:app` |
+| `/(.*)` | `/index.html` from `outputDirectory: web/dist` |
+
+So in production FastAPI only ever receives `/api/*`, and the React build is
+served as static files. API routes already carry the `/api` prefix, so the
+frontend calls the same relative paths locally and in production.
+
+Locally the same app serves both: `app.frontend()` mounts `web/dist` at `/`, so
+`uvicorn backend.app:app` gives the whole product on one port with production's
+paths, without needing the Vercel CLI.
 
 ## Environment variables
 

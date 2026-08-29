@@ -6,8 +6,10 @@ import App from './App'
 import { mockApi } from './test/fixtures'
 
 vi.mock('./components/PlotlyChart', () => ({
-  // Plotly does not render in jsdom; the wrapper has its own contract test.
+  // Plotly does not render in jsdom. Both exports must be stubbed: a partial
+  // mock leaves the other undefined and the tab crashes on render.
   PlotlyChart: () => <div data-testid="chart" />,
+  ForecastChart: () => <div data-testid="forecast-chart" />,
 }))
 
 afterEach(() => {
@@ -87,6 +89,17 @@ describe('App shell', () => {
     render(<App />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the API')
+  })
+
+  test('keeps the main landmark instead of replacing it with the tabpanel role', () => {
+    mockApi()
+    render(<App />)
+
+    // role="tabpanel" on <main> overrides the landmark and removes "skip to
+    // main content" from assistive technology.
+    expect(screen.getByRole('main')).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel')).toBeInTheDocument()
+    expect(screen.getByRole('main')).not.toHaveAttribute('role', 'tabpanel')
   })
 
   test('renders the placeholder tabs that later tickets replace', async () => {

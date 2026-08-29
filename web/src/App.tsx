@@ -53,12 +53,10 @@ export default function App() {
         <TabNav tabs={TABS} activeId={activeId} onSelect={(tab) => update({ tab })} />
       </nav>
 
-      <main
-        className="app__main"
-        id={`panel-${activeId}`}
-        role="tabpanel"
-        aria-labelledby={`tab-${activeId}`}
-      >
+      {/* The tabpanel role goes on an inner element: putting it on <main>
+          replaces the main landmark, so "skip to main content" disappears. */}
+      <main className="app__main">
+        <div id={`panel-${activeId}`} role="tabpanel" aria-labelledby={`tab-${activeId}`}>
         {meta.error && (
           <p className="error" role="alert">
             Could not reach the API. {meta.error.message}
@@ -74,8 +72,9 @@ export default function App() {
           />
         )}
         {meta.data && activeId === 'data' && <DataTab meta={meta.data} />}
-        {activeId === 'ask-ai' && <AskAiTab />}
-        {activeId === 'forecast' && <ForecastTab />}
+          {activeId === 'ask-ai' && <AskAiTab />}
+          {meta.data && activeId === 'forecast' && <ForecastTab meta={meta.data} />}
+        </div>
       </main>
     </div>
   )
