@@ -108,3 +108,21 @@ def test_carrier_chart_headline_skips_low_confidence_groups(client):
 
     assert chart["result"]["rows"][0]["label"] == "GLS"
     assert chart["result"]["headline"]["label"] == "USPS"
+
+
+def test_inverted_date_range_is_a_client_error_not_a_server_error(client):
+    response = client.get(
+        "/api/dashboard", params={"date_from": "2025-12-01", "date_to": "2025-01-01"}
+    )
+
+    assert response.status_code == 422
+    assert "date_from" in str(response.json()["detail"])
+
+
+def test_a_valid_explicit_date_range_still_works(client):
+    body = client.get(
+        "/api/dashboard", params={"date_from": "2025-01-01", "date_to": "2025-01-31"}
+    ).json()
+
+    assert body["window"]["start"] == "2025-01-01"
+    assert body["kpis"][0]["result"]["rows"][0]["value"] == 75

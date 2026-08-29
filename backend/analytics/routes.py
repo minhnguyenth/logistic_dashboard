@@ -10,10 +10,11 @@ from datetime import date
 from typing import Annotated, Iterator
 
 import psycopg
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ValidationError
 
 from backend.analytics import dashboard as dashboard_module
+from backend.analytics import orders as orders_module
 from backend.analytics.dimensions import LABELS, Dimension, Granularity
 from backend.analytics.metrics import DEFINITIONS, Metric
 from backend.analytics.query_tool import dataset_bounds
@@ -109,22 +110,61 @@ def meta(connection: Connection) -> MetaResponse:
     )
 
 
-@router.get("/dashboard", response_model=dashboard_module.DashboardResponse)
-def dashboard(
-    connection: Connection,
+def dashboard_filters(
     window: RelativeWindow = RelativeWindow.ALL_TIME,
     date_from: date | None = None,
     date_to: date | None = None,
     region: Annotated[list[str], Query()] = [],
     carrier: Annotated[list[str], Query()] = [],
-) -> dashboard_module.DashboardResponse:
-    """Dashboard KPIs and charts.
+) -> Filters:
+    """Build the filter model from query parameters.
 
-    `status` is deliberately not a filter here: it is the measure the delivery
-    KPIs are built from, so filtering by it would zero out the delayed count and
-    flatten the delay-rate chart.
+    `Filters` carries its own rules — an inverted date range, for one. Those are
+    request validation, so they must answer 422 with the reason. Constructing
+    the model inside the handler instead let a ValidationError escape as a 500.
+
+    `status` is deliberately absent: it is the measure the delivery KPIs are
+    built from, so filtering by it would zero out the delayed count and flatten
+    the delay-rate chart. It is a Data-tab filter instead.
     """
-    filters = Filters(
-        window=window, date_from=date_from, date_to=date_to, region=region, carrier=carrier
-    )
+    try:
+        return Filters(
+            window=window, date_from=date_from, date_to=date_to, region=region, carrier=carrier
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=[{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()],
+        ) from exc
+
+
+@router.get("/dashboard", response_model=dashboard_module.DashboardResponse)
+def dashboard(
+    connection: Connection,
+    filters: Annotated[Filters, Depends(dashboard_filters)],
+) -> dashboard_module.DashboardResponse:
+    """Dashboard KPIs and charts."""
     return dashboard_module.build_dashboard(filters, connection)
+
+
+@router.get("/orders", response_model=orders_module.OrdersPage)
+def orders(
+    connection: Connection,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=orders_module.DEFAULT_PAGE_SIZE, ge=1,
+                           le=orders_module.MAX_PAGE_SIZE),
+    status: str | None = None,
+    product_category: str | None = None,
+    warehouse: str | None = None,
+) -> orders_module.OrdersPage:
+    """Read-only raw rows. Filters here are local to the Data tab."""
+    return orders_module.fetch_orders(
+        connection,
+        page=page,
+        page_size=page_size,
+        filters={
+            "status": status,
+            "product_category": product_category,
+            "warehouse": warehouse,
+        },
+    )

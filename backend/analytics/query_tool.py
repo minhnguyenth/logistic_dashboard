@@ -54,7 +54,13 @@ def choose_chart(spec: QuerySpec) -> ChartConfig:
     if not spec.is_grouped:
         return ChartConfig(chart_type="value", y=metric.key.value)
     if spec.granularity is not None:
-        return ChartConfig(chart_type="line", x="bucket", y=metric.key.value)
+        return ChartConfig(
+            chart_type="line",
+            x="bucket",
+            y=metric.key.value,
+            # Both grouped: one line per dimension value over time.
+            series="label" if spec.dimension is not None else None,
+        )
     # A status breakdown is parts of a whole; everything else compares groups.
     if spec.dimension is Dimension.STATUS and metric.unit is Unit.COUNT:
         return ChartConfig(chart_type="pie", x="label", y=metric.key.value)

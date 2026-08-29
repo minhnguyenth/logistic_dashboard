@@ -1,13 +1,25 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import App from './App'
+import { mockApi } from './test/fixtures'
+
+vi.mock('./components/PlotlyChart', () => ({
+  // Plotly does not render in jsdom; the wrapper has its own contract test.
+  PlotlyChart: () => <div data-testid="chart" />,
+}))
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
+})
 
 const TAB_LABELS = ['Dashboard', 'Ask AI', 'Forecast', 'Data']
 
 describe('App shell', () => {
   test('renders all four tab labels', () => {
+    mockApi()
     render(<App />)
 
     for (const label of TAB_LABELS) {
@@ -16,12 +28,14 @@ describe('App shell', () => {
   })
 
   test('selects the Dashboard tab by default', () => {
+    mockApi()
     render(<App />)
 
     expect(screen.getByRole('tab', { name: 'Dashboard' })).toHaveAttribute('aria-selected', 'true')
   })
 
   test('selects a different tab once it is clicked', async () => {
+    mockApi()
     render(<App />)
 
     await userEvent.click(screen.getByRole('tab', { name: 'Forecast' }))
@@ -30,15 +44,8 @@ describe('App shell', () => {
     expect(screen.getByRole('tab', { name: 'Dashboard' })).toHaveAttribute('aria-selected', 'false')
   })
 
-  test.each(TAB_LABELS)('renders the %s panel body when that tab is selected', async (label) => {
-    render(<App />)
-
-    await userEvent.click(screen.getByRole('tab', { name: label }))
-
-    expect(screen.getByRole('tabpanel')).toHaveTextContent(label)
-  })
-
   test('moves selection to the next tab on ArrowRight', async () => {
+    mockApi()
     render(<App />)
     screen.getByRole('tab', { name: 'Dashboard' }).focus()
 
@@ -48,6 +55,7 @@ describe('App shell', () => {
   })
 
   test('wraps from the last tab back to the first on ArrowRight', async () => {
+    mockApi()
     render(<App />)
     await userEvent.click(screen.getByRole('tab', { name: 'Data' }))
 
@@ -56,9 +64,36 @@ describe('App shell', () => {
     expect(screen.getByRole('tab', { name: 'Dashboard' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  test('shows the dataset anchor so relative dates are never ambiguous', () => {
+  test('shows the dataset anchor reported by the API, not a hardcoded constant', async () => {
+    mockApi()
     render(<App />)
 
-    expect(screen.getByText('Relative dates anchored to 2025-12-30')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Relative dates anchored to 2025-12-30'),
+    ).toBeInTheDocument()
+  })
+
+  test('keeps the active tab in the URL so a view can be shared', async () => {
+    mockApi()
+    render(<App />)
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Data' }))
+
+    expect(new URLSearchParams(window.location.search).get('tab')).toBe('data')
+  })
+
+  test('surfaces an error instead of rendering an empty dashboard', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503, statusText: 'down' }))
+    render(<App />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the API')
+  })
+
+  test('renders the placeholder tabs that later tickets replace', async () => {
+    mockApi()
+    render(<App />)
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Ask AI' }))
+    await waitFor(() => expect(screen.getByRole('tabpanel')).toHaveTextContent('Ask AI'))
   })
 })

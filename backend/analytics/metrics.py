@@ -113,7 +113,7 @@ _DEFINITIONS: tuple[MetricDefinition, ...] = (
     MetricDefinition(
         key=Metric.AVG_DELIVERY_DAYS,
         label="Average delivery time",
-        expression="avg(delivery_days) FILTER (WHERE delivery_days IS NOT NULL)",
+        expression="avg(delivery_days)",  # avg() already ignores NULLs
         unit=Unit.DAYS,
         definition="Mean days between order and delivery across every order "
         "that arrived, including exception deliveries. This is a wider "

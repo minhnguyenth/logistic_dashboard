@@ -40,8 +40,8 @@ CREATE INDEX IF NOT EXISTS logistics_orders_status_idx     ON logistics_orders (
 --
 --   is_late                  the dataset labels delays in `status`; there is no
 --                            promised-delivery or SLA column to compute against.
---   is_performance_completed the population for on-time rate and average
---                            delivery time. Excludes `exception` (a delivery
+--   is_performance_completed the population for on-time and delay-rate
+--                            metrics. Excludes `exception` (a delivery
 --                            anomaly, not a schedule miss), and `in_transit` /
 --                            `canceled`, which have no delivery_date at all.
 --                            All five statuses stay visible in the dashboard's

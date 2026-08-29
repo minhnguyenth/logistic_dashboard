@@ -80,7 +80,7 @@ query tool cannot disagree about what "late" means:
 | Field | Definition |
 | --- | --- |
 | `is_late` | `status = 'delayed'` — the dataset labels delays; there is no SLA column to compute against |
-| `is_performance_completed` | `status IN ('delivered','delayed')` — the population for on-time rate and average delivery time |
+| `is_performance_completed` | `status IN ('delivered','delayed')` — the population for on-time and delay-rate metrics |
 | `delivery_days` | `delivery_date - order_date`, whenever a delivery happened |
 
 `exception`, `in_transit` and `canceled` are excluded from the performance
@@ -145,6 +145,55 @@ Rate metrics carry the completed-order count behind each value. Groups below
 from `headline`. This matters for a question the spec names explicitly: GLS has
 the highest raw delay rate in this dataset on **7** completed orders, while the
 volume-qualified answer is USPS at 46. Both are reported; only the second leads.
+
+`GET /api/orders` — paginated raw rows for the Data tab, max page size 100,
+with local `status` / `product_category` / `warehouse` filters.
+
+### Frontend
+
+Four tabs over one dataset. The dashboard reads its filters from the URL, so a
+filtered view can be shared or reloaded exactly as it was.
+
+- **Explainability is one component**, reused behind every KPI and every chart:
+  metric definition, resolved window and anchor, grouping, filters, denominator,
+  guardrail threshold, query plan, and whether rows were truncated.
+- **KPI cards print their denominator.** Average delivery time covers 370
+  orders and the on-time rate 359 — different populations by design, so both
+  sample sizes are on screen rather than left to be inferred.
+- **A status reconciliation row** shows all five statuses and the total, because
+  delivered + delayed does not equal 400 and a reviewer doing that arithmetic
+  deserves to see where the remainder went.
+- **Low-confidence groups are hatched, labelled with their sample size, and
+  named in prose** under the carrier chart: GLS ranks highest on 7 completed
+  orders; USPS leads among carriers with enough volume.
+
+### Charts
+
+Plotly is **dynamically imported**:
+
+| chunk | gzipped |
+| --- | --- |
+| app entry | 66.1 kB |
+| CSS | 2.4 kB |
+| Plotly (lazy) | 379.5 kB |
+
+Be honest about what that buys. Dashboard is the default tab, so the landing
+view still pulls ~445 kB gzipped — well past a 300 kB budget. Lazy loading buys
+**sequencing, not size**: the shell, filters and KPI numbers paint from the
+66 kB entry chunk while Plotly streams in behind them, and the Data tab never
+loads it at all. There is no smaller Plotly build that covers line, bar and pie,
+so this is the floor for charting with Plotly rather than an optimisation still
+to be made.
+
+Chart type is chosen by the backend from the shape of the question (`value`,
+`line`, `bar`, `pie`); the frontend owns rendering and all styling, which lives
+in one wrapper so no caller sets its own colours.
+
+Status colours are a fixed status palette, not a series palette, and were
+checked with a colour-vision validator in the order the donut draws them: the
+worst adjacent pair is ΔE 10.3 under protanopia and 18.7 with normal vision.
+Amber and salmon sit below 3:1 on white by design — every chart using them
+carries direct labels, so colour never carries meaning alone.
 
 ## Tests
 
