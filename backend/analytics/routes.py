@@ -17,22 +17,12 @@ from backend.analytics import dashboard as dashboard_module
 from backend.analytics import orders as orders_module
 from backend.analytics.dimensions import LABELS, Dimension, Granularity
 from backend.analytics.metrics import DEFINITIONS, Metric
-from backend.analytics.query_tool import dataset_bounds
+from backend.analytics.query_tool import dataset_bounds, distinct_filter_values
 from backend.analytics.spec import MIN_SAMPLE_SIZE, Filters
 from backend.analytics.timewindow import RelativeWindow
 from backend.db import runtime_connection
 
 router = APIRouter(prefix="/api", tags=["analytics"])
-
-FILTER_VALUES_SQL = """
-SELECT 'carrier' AS field, carrier AS value FROM logistics_orders GROUP BY 1, 2
-UNION ALL SELECT 'region', region FROM logistics_orders GROUP BY 1, 2
-UNION ALL SELECT 'warehouse', warehouse FROM logistics_orders GROUP BY 1, 2
-UNION ALL SELECT 'product_category', product_category FROM logistics_orders GROUP BY 1, 2
-UNION ALL SELECT 'status', status FROM logistics_orders GROUP BY 1, 2
-ORDER BY 1, 2
-"""
-
 
 def get_connection() -> Iterator[psycopg.Connection]:
     with runtime_connection() as connection:
@@ -76,11 +66,7 @@ def meta(connection: Connection) -> MetaResponse:
     """
     bounds = dataset_bounds(connection)
 
-    values: dict[str, list[str]] = {}
-    with connection.cursor() as cursor:
-        cursor.execute(FILTER_VALUES_SQL)
-        for field, value in cursor.fetchall():
-            values.setdefault(field, []).append(value)
+    values = distinct_filter_values(connection)
 
     return MetaResponse(
         dataset=DatasetInfo(

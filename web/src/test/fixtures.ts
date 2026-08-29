@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 
 import type {
+  AskResponse,
   DashboardResponse,
   ForecastResult,
   MetaResponse,
@@ -169,6 +170,67 @@ export const SKU_FALLBACK_FORECAST: ForecastResult = {
   },
 }
 
+export const ASK_QUERY: AskResponse = {
+  question: 'Which carrier has the highest delay rate?',
+  orchestration: {
+    route: 'query',
+    degraded: null,
+    tool: 'query',
+    intent: 'delay_rate_lookup',
+    source: 'gemini',
+    structured_input: { metric: 'delay_rate', dimension: 'carrier' },
+    inherited_filters: { region: ['UK'] },
+    overrides: [],
+    ignored: [],
+    notes: [],
+  },
+  answer:
+    'USPS has the highest delay rate among groups with at least 20 completed orders: 23.9% (46 completed orders). GLS is highest overall at 28.6%, but on only 7 completed orders, so it is marked low confidence.',
+  caveats: ['1 group(s) have fewer than 20 completed orders (GLS); they are shown but excluded from the headline answer.'],
+  query: DASHBOARD.charts[1].result,
+  forecast: null,
+}
+
+export const ASK_FORECAST: AskResponse = {
+  question: 'Predict demand for CRAYON for the next 4 months',
+  orchestration: {
+    route: 'forecast',
+    degraded: 'quota_exhausted',
+    tool: 'forecast',
+    intent: 'demand_forecast',
+    source: 'fallback',
+    structured_input: { target: 'CRAYON', horizon: 4 },
+    inherited_filters: {},
+    overrides: [],
+    ignored: ['carrier', 'date range'],
+    notes: ["Gemini's request quota is exhausted; answered from the deterministic classifier."],
+  },
+  answer: 'Plan about 25 units of CRAYON across the next 4 months.',
+  caveats: ['Forecast by a trailing 3-month moving average over 4 months.'],
+  query: null,
+  forecast: FORECAST,
+}
+
+export const ASK_UNSUPPORTED: AskResponse = {
+  question: 'Which carrier violated SLA?',
+  orchestration: {
+    route: 'unsupported',
+    degraded: null,
+    tool: null,
+    intent: 'unsupported_concept',
+    source: 'guard',
+    structured_input: {},
+    inherited_filters: {},
+    overrides: [],
+    ignored: [],
+    notes: [],
+  },
+  answer: 'The dataset has no SLA or promised-delivery date, so an SLA breach cannot be computed.',
+  caveats: [],
+  query: null,
+  forecast: null,
+}
+
 /** Route mocked responses by path, so a component under test hits the real client. */
 export function mockApi(overrides: Record<string, unknown> = {}) {
   const routes: Record<string, unknown> = {
@@ -176,9 +238,11 @@ export function mockApi(overrides: Record<string, unknown> = {}) {
     '/api/dashboard': DASHBOARD,
     '/api/orders': ORDERS,
     '/api/forecast': FORECAST,
+    '/api/query': ASK_QUERY,
     ...overrides,
   }
-  const fetchMock = vi.fn(async (url: string) => {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    void init
     const path = url.split('?')[0]
     const body = routes[path]
     if (body === undefined) throw new Error(`unmocked path ${path}`)

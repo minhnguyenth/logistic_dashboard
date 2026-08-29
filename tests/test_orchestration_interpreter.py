@@ -1,0 +1,113 @@
+"""Gemini interpretation and its failure modes — no network required."""
+
+from datetime import date
+
+import pytest
+
+from backend.analytics.metrics import Metric
+from backend.analytics.timewindow import DatasetBounds
+from backend.orchestration.interpreter import (
+    MAX_QUESTION_CHARS,
+    InterpreterInvalidOutput,
+    InterpreterTimeout,
+    InterpreterUnavailable,
+    QuestionTooLong,
+    build_client,
+    interpret,
+)
+
+BOUNDS = DatasetBounds(first_order_date=date(2025, 1, 1), last_order_date=date(2025, 12, 30))
+VALUES = {"carrier": ["DHL", "USPS"], "region": ["EU", "UK"]}
+
+
+class FakeClient:
+    def __init__(self, response="", error=None):
+        self.response, self.error, self.seen = response, error, {}
+
+    def generate_json(self, *, system: str, question: str) -> str:
+        self.seen = {"system": system, "question": question}
+        if self.error:
+            raise self.error
+        return self.response
+
+
+def run(client, question="Which carrier has the highest delay rate?"):
+    return interpret(question, bounds=BOUNDS, filter_values=VALUES, client=client)
+
+
+def test_a_valid_envelope_is_returned_typed():
+    client = FakeClient('{"route":"query","metric":"delay_rate","dimension":"carrier"}')
+
+    envelope = run(client)
+
+    assert envelope.route == "query"
+    assert envelope.metric is Metric.DELAY_RATE
+
+
+def test_the_prompt_carries_the_dataset_anchor():
+    client = FakeClient('{"route":"query","metric":"total_orders"}')
+
+    run(client)
+
+    assert "2025-12-30" in client.seen["system"]
+
+
+def test_no_key_is_a_distinct_failure_from_a_bad_answer():
+    with pytest.raises(InterpreterUnavailable, match="API key"):
+        run(None)
+
+
+def test_build_client_returns_nothing_without_a_key():
+    assert build_client(None) is None
+    assert build_client("") is None
+
+
+def test_a_timeout_is_typed_as_a_timeout():
+    with pytest.raises(InterpreterTimeout):
+        run(FakeClient(error=TimeoutError("deadline exceeded")))
+
+
+def test_a_transport_error_mentioning_a_deadline_is_a_timeout():
+    with pytest.raises(InterpreterTimeout):
+        run(FakeClient(error=RuntimeError("504 Deadline Exceeded")))
+
+
+def test_an_empty_response_is_invalid_output():
+    with pytest.raises(InterpreterInvalidOutput, match="empty"):
+        run(FakeClient(""))
+
+
+def test_non_json_output_is_invalid_output():
+    with pytest.raises(InterpreterInvalidOutput, match="non-JSON"):
+        run(FakeClient("SELECT * FROM logistics_orders"))
+
+
+def test_an_invented_metric_is_rejected():
+    with pytest.raises(InterpreterInvalidOutput):
+        run(FakeClient('{"route":"query","metric":"sla_breach_rate"}'))
+
+
+def test_a_smuggled_sql_field_is_rejected_rather_than_ignored():
+    client = FakeClient('{"route":"query","metric":"total_orders","sql":"DROP TABLE x"}')
+
+    with pytest.raises(InterpreterInvalidOutput):
+        run(client)
+
+
+def test_an_oversized_question_never_reaches_the_model():
+    client = FakeClient('{"route":"query","metric":"total_orders"}')
+
+    with pytest.raises(QuestionTooLong):
+        run(client, question="x" * (MAX_QUESTION_CHARS + 1))
+
+    assert client.seen == {}
+
+
+def test_the_response_schema_is_the_flat_envelope():
+    # Guards the decision to avoid oneOf/discriminator, which Gemini's schema
+    # documentation does not confirm support for.
+    from backend.orchestration.plan import InterpretedRoute
+
+    schema = str(InterpretedRoute.model_json_schema())
+
+    assert "oneOf" not in schema and "discriminator" not in schema

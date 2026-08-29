@@ -223,6 +223,160 @@ since ticket 6's model will repeat whatever the user typed.
 The tool never touches the language model, so forecasting keeps working when
 Gemini is unreachable.
 
+## Ask AI
+
+`POST /api/query` — a natural-language question plus the dashboard's current
+filters. Gemini chooses a route; it never writes SQL, never computes a number,
+and never writes the answer sentence.
+
+### How a question is interpreted
+
+Gemini is given the metric list, dimensions, grains, the values each filter can
+take, and column meanings — all derived from the shipped modules, not restated,
+so the prompt cannot drift from the code. It returns one flat, enum-typed
+envelope: `route`, plus the fields that route needs.
+
+Because `metric`, `dimension` and `granularity` are the **shipped enums**, a
+metric that does not exist fails Pydantic validation before anything runs. The
+envelope forbids extra fields, so a model that tries to smuggle a `sql` key is
+rejected rather than partially honoured. There is no field a query could travel
+in.
+
+The envelope is flat rather than a discriminated union, and the schema is
+sanitised before it is sent. Both were settled by measurement, not by reading
+the docs — `scripts/gemini_spike.py` re-runs the checks:
+
+| Finding | Consequence |
+| --- | --- |
+| A Pydantic discriminated union (`oneOf` + `discriminator` + `$defs`) is **rejected** | The flat envelope is required, not a preference |
+| `additionalProperties` is **rejected** with a 400 | `extra="forbid"` cannot be sent. `gemini_schema()` strips it and inlines `$ref`s; forbidding extras still holds where it matters, validating the *response*, which happens locally |
+| `gemini-2.5-flash` is **no longer available to new users** | The model is `gemini-3.6-flash` |
+| Latency is highly variable — most calls 2-4s, but individual calls hit 22s, 29s and 43s | The timeout is 45s, set for the tail. At the 6s I first guessed, a slow call would silently fall back |
+| Thinking roughly doubles latency for no better route | `thinking_level="low"` — routing is classification, not reasoning |
+
+Two model mistakes are corrected deterministically rather than trusted. It set
+`limit=1` on "which carrier has the highest delay rate", which would have hidden
+every group the guardrail compares — so `limit` is not a field the model can
+set. And it labelled `CRAYON` as a SKU, which would have 404'd an answerable
+question — so a target naming a known category is treated as one.
+
+### How a tool is selected
+
+| Route | What runs |
+| --- | --- |
+| `query` | Query Tool, with the same `QuerySpec` the dashboard uses |
+| `forecast` | Forecasting Tool, the same call the Forecast tab makes |
+| `clarification` | Nothing — the question does not pin down a metric |
+| `unsupported` | Nothing — the dataset cannot answer it |
+
+Two deterministic guards run **before** interpretation and outrank the model. A
+question naming SLA, profit, inventory levels or discounted revenue is
+unsupported no matter how the model routes it. A question like "best carrier"
+asks which measure was meant instead of picking one.
+
+### Filter inheritance
+
+Query questions inherit the dashboard's period, region and carrier; anything the
+question states overrides the inherited value, and the response reports both.
+Forecasts ignore carrier and the dashboard's date range — demand is not
+carrier-specific, and clipping the training window would leave a trailing
+average averaging the wrong months.
+
+### Answers are written in Python
+
+The model picks the route; templates in `backend/orchestration/answers.py` write
+the sentence from tool output. If the model wrote the prose, the one place a
+number could be invented would be the sentence the user actually reads.
+
+Caveats are derived, never authored: low-confidence groups from
+`ResultRow.low_confidence`, truncation from `Explainability.truncated`, sparse
+buckets from the series itself, SKU fallback from `ForecastResult.fallback`.
+
+### When Gemini is unavailable
+
+A deterministic classifier covers the assignment's named questions. It runs
+**only** after the model fails, times out, returns unparseable output, or has no
+key — never before. Those questions are exactly what a reviewer types, so
+answering them by pattern-matching would mean the orchestration layer under
+review never actually ran. Anything outside its vocabulary returns an honest
+"could not interpret" rather than a guess.
+
+The response says *why* it fell back — a missing key, an exhausted quota, a
+timeout, or invalid output are four different problems and reporting the wrong
+one sends whoever reads it to fix the wrong thing.
+
+Gemini's free tier has a daily request quota. When it runs out the Ask AI tab
+keeps answering the supported questions from the classifier and reports
+"Gemini quota is exhausted".
+
+The dashboard, Data tab and Forecast tab do not use Gemini at all and are
+unaffected by it being down.
+
+### Prompt injection
+
+User text is untrusted, and so is model output until it validates. Injected
+instructions cannot produce SQL, reach a column that does not exist, or change a
+metric definition — the worst case is a valid query for something the user did
+not ask. SQL identifiers come only from enums, values are always bound
+parameters, and every number and sentence comes from deterministic code.
+
+### Request bounds
+
+Questions are capped at 500 characters, model output at 512 tokens, and the call
+times out at 45 seconds. Most calls return in 2-4s, but individual ones have
+taken 22s, 29s and 43s, and a timeout near the median would turn every slow call
+into a silent fallback. There is **no** application-level per-IP rate limit: a
+reliable one needs shared state across serverless instances, which this project
+deliberately does not add. An in-memory limiter would look like protection
+without being any, so rate limiting belongs at the hosting layer.
+
+## Assumptions and limitations
+
+**Definitions the data forced.** There is no SLA or promised-delivery column, so
+"delayed" is read from `status` and never computed. "On-time rate" is really
+"not-labelled-late rate". Average delivery time covers every order that arrived
+(370, exceptions included) while the on-time rate covers 359 — deliberately
+different populations, which is why every metric publishes its own sample size.
+
+**No SKU-level forecast is possible.** 355 SKUs across 400 orders; the busiest
+appears in 3 months against a 6-month threshold. Every SKU request falls back to
+its category and says so.
+
+**Weekly and daily series are sparse.** 55 delayed orders across a year means a
+weekly chart is mostly zeros and ones. The answer says so rather than letting
+the chart imply a trend.
+
+**Small carriers cannot be ranked.** GLS has 7 completed orders. It appears in
+every chart, hatched and labelled, but never leads an answer.
+
+**Not built:** authentication (`client_id` is a filter dimension, not a tenancy
+boundary), caching (meaningless at 400 rows), query history, region-scoped
+forecasting (11 of 40 region-category pairs have fewer than 6 months of
+history), and any second forecasting model.
+
+**Unsupported questions** return a reason: SLA breaches, promised dates, profit
+or margin, inventory levels, stockouts, warehouse capacity, shipping cost,
+customer names, and discounted revenue — order value is gross on every row,
+promotional ones included.
+
+## Future improvements
+
+- Run `scripts/gemini_spike.py` and set the timeout from measured latency rather
+  than a round number.
+- Visual regression tests. Three UI defects this project shipped were caught by
+  rendering, not by reading.
+- Hosting-layer rate limiting on `/api/query`.
+- Query history, so a reviewer can replay what they asked.
+- Widen the deterministic classifier's vocabulary, measured against the model's
+  routing rather than guessed at.
+
+## AI assistance
+
+This project was built with Claude (Anthropic) as a pair programmer: design
+review, implementation, and tests. Every metric definition, guardrail threshold
+and forecasting choice was checked against the dataset — the numbers in this
+README and in the test suite were measured from the source CSV, not asserted.
+
 ## Tests
 
 ```bash

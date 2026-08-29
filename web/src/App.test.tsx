@@ -102,11 +102,20 @@ describe('App shell', () => {
     expect(screen.getByRole('main')).not.toHaveAttribute('role', 'tabpanel')
   })
 
-  test('renders the placeholder tabs that later tickets replace', async () => {
+  test('every tab renders its own surface', async () => {
     mockApi()
     render(<App />)
+    await screen.findByText('Total orders')
 
     await userEvent.click(screen.getByRole('tab', { name: 'Ask AI' }))
-    await waitFor(() => expect(screen.getByRole('tabpanel')).toHaveTextContent('Ask AI'))
+    await waitFor(() =>
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('never writes SQL'),
+    )
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Forecast' }))
+    await waitFor(() => expect(screen.getByLabelText('Horizon')).toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Data' }))
+    await waitFor(() => expect(screen.getByText('Metric definitions')).toBeInTheDocument())
   })
 })

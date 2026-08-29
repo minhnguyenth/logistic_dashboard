@@ -1,4 +1,6 @@
 import type {
+  AskRequest,
+  AskResponse,
   DashboardFilters,
   ForecastRequest,
   ForecastResult,
@@ -15,6 +17,20 @@ import type {
  */
 export async function get<T>(path: string): Promise<T> {
   const response = await fetch(path, { headers: { Accept: 'application/json' } })
+
+  if (!response.ok) {
+    throw new Error(`Request to ${path} failed: ${response.status} ${response.statusText}`)
+  }
+
+  return (await response.json()) as T
+}
+
+export async function post<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  })
 
   if (!response.ok) {
     throw new Error(`Request to ${path} failed: ${response.status} ${response.statusText}`)
@@ -63,3 +79,5 @@ export const fetchDashboard = (filters: DashboardFilters) =>
   get<DashboardResponse>(dashboardPath(filters))
 export const fetchOrders = (page: number, pageSize: number, filters: OrderFilters) =>
   get<OrdersPage>(ordersPath(page, pageSize, filters))
+
+export const askQuestion = (request: AskRequest) => post<AskResponse>('/api/query', request)

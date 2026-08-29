@@ -27,6 +27,27 @@ from backend.analytics.timewindow import DatasetBounds, DateRange, resolve_windo
 
 BOUNDS_SQL = "SELECT min(order_date), max(order_date) FROM logistics_orders"
 
+FILTER_VALUES_SQL = """
+SELECT 'carrier' AS field, carrier AS value FROM logistics_orders GROUP BY 1, 2
+UNION ALL SELECT 'region', region FROM logistics_orders GROUP BY 1, 2
+UNION ALL SELECT 'warehouse', warehouse FROM logistics_orders GROUP BY 1, 2
+UNION ALL SELECT 'product_category', product_category FROM logistics_orders GROUP BY 1, 2
+UNION ALL SELECT 'status', status FROM logistics_orders GROUP BY 1, 2
+ORDER BY 1, 2
+"""
+
+
+def distinct_filter_values(connection: psycopg.Connection) -> dict[str, list[str]]:
+    """Every value a filter can legally take. Shared by /api/meta and the
+    orchestrator's value resolver, so the model is offered exactly what the UI
+    offers."""
+    values: dict[str, list[str]] = {}
+    with connection.cursor() as cursor:
+        cursor.execute(FILTER_VALUES_SQL)
+        for field, value in cursor.fetchall():
+            values.setdefault(field, []).append(value)
+    return values
+
 
 def dataset_bounds(connection: psycopg.Connection) -> DatasetBounds:
     """First and last order date. One aggregate over 400 rows; not worth caching."""

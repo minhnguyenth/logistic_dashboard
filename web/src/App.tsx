@@ -72,7 +72,9 @@ export default function App() {
           />
         )}
         {meta.data && activeId === 'data' && <DataTab meta={meta.data} />}
-          {activeId === 'ask-ai' && <AskAiTab />}
+          {meta.data && activeId === 'ask-ai' && (
+            <AskAiTab meta={meta.data} filters={filters} />
+          )}
           {meta.data && activeId === 'forecast' && <ForecastTab meta={meta.data} />}
         </div>
       </main>

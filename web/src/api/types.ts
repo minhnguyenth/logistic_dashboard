@@ -161,3 +161,38 @@ export interface ForecastRequest {
   horizon: number
   buffer_pct: number
 }
+
+export type Route = 'query' | 'forecast' | 'clarification' | 'unsupported'
+
+export type Degradation = 'no_api_key' | 'quota_exhausted' | 'timeout' | 'invalid_output'
+
+export interface Orchestration {
+  route: Route
+  degraded: Degradation | null
+  tool: 'query' | 'forecast' | null
+  intent: string
+  source: 'gemini' | 'fallback' | 'guard'
+  structured_input: Record<string, unknown>
+  inherited_filters: Record<string, string[]>
+  overrides: string[]
+  ignored: string[]
+  notes: string[]
+}
+
+export interface AskResponse {
+  question: string
+  orchestration: Orchestration
+  answer: string
+  caveats: string[]
+  query: QueryResult | null
+  forecast: ForecastResult | null
+}
+
+export interface AskRequest {
+  question: string
+  window: string
+  date_from: string | null
+  date_to: string | null
+  region: string[]
+  carrier: string[]
+}

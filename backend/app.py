@@ -17,6 +17,7 @@ from fastapi import FastAPI
 
 from backend.analytics.routes import router as analytics_router
 from backend.forecasting.routes import router as forecasting_router
+from backend.orchestration.routes import router as orchestration_router
 
 app = FastAPI(title="Logistics Intelligence API")
 
@@ -28,6 +29,7 @@ def health() -> dict[str, str]:
 
 app.include_router(analytics_router)
 app.include_router(forecasting_router)
+app.include_router(orchestration_router)
 
 
 # Relative to the project root, matching Vercel's working directory. Declared

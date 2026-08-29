@@ -9,12 +9,18 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
+
 
 @dataclass(frozen=True)
 class Settings:
     database_url: str | None = None
     database_direct_url: str | None = None
     gemini_api_key: str | None = None
+    #: Overridable because model names expire. `gemini-2.5-flash` was current
+    #: when this was written and closed to new users by the time it first ran,
+    #: so the next deprecation should be an env edit, not a code change.
+    gemini_model: str = DEFAULT_GEMINI_MODEL
 
     @staticmethod
     def from_env() -> "Settings":
@@ -22,6 +28,7 @@ class Settings:
             database_url=os.environ.get("DATABASE_URL"),
             database_direct_url=os.environ.get("DATABASE_DIRECT_URL"),
             gemini_api_key=os.environ.get("GEMINI_API_KEY"),
+            gemini_model=os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL,
         )
 
 

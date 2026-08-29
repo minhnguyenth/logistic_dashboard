@@ -56,3 +56,15 @@ def test_keeps_ampersands_in_connection_strings_intact(tmp_path, monkeypatch):
     load_env_file(tmp_path / ".env")
 
     assert Settings.from_env().database_url == url
+
+
+def test_gemini_model_defaults_when_unset(monkeypatch):
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+
+    assert Settings.from_env().gemini_model == "gemini-3.6-flash"
+
+
+def test_gemini_model_can_be_overridden_without_a_code_change(monkeypatch):
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-4.0-flash")
+
+    assert Settings.from_env().gemini_model == "gemini-4.0-flash"
