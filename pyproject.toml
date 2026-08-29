@@ -14,12 +14,6 @@ dev = [
   "uvicorn==0.34.0",
 ]
 
-# Vercel's FastAPI preset looks for an `app` at app.py/index.py/main.py in the
-# root, src/ or app/. Ours lives in backend/, so point at it explicitly rather
-# than moving the package to satisfy a discovery convention.
-[tool.vercel]
-entrypoint = "backend.app:app"
-
 # The React build is promoted to the CDN at build time, so it does not need to
 # ship inside the Python function bundle.
 [tool.vercel.fastapi.static]
