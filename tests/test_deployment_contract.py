@@ -6,6 +6,7 @@ whole suite stays green while every deployed route 404s.
 """
 
 import tomllib
+import json
 from importlib import import_module
 from pathlib import Path
 
@@ -30,3 +31,9 @@ def test_api_routes_are_not_swallowed_by_the_frontend_mount():
 
     assert response.headers["content-type"].startswith("application/json")
     assert response.json() == {"status": "ok"}
+
+
+def test_vercel_config_does_not_override_framework_entrypoint_as_file_function():
+    config = json.loads((ROOT / "vercel.json").read_text())
+
+    assert "functions" not in config
