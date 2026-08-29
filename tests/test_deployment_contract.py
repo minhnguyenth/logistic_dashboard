@@ -39,3 +39,12 @@ def test_vercel_static_output_matches_the_react_build_directory():
     config = json.loads((ROOT / "vercel.json").read_text())
 
     assert config["outputDirectory"] == "web/dist"
+
+
+def test_vercel_routes_nested_api_paths_to_python_before_spa_fallback():
+    config = json.loads((ROOT / "vercel.json").read_text())
+
+    assert config["rewrites"] == [
+        {"source": "/api/:path*", "destination": "/api/index.py"},
+        {"source": "/(.*)", "destination": "/index.html"},
+    ]
