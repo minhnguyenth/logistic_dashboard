@@ -7,6 +7,7 @@ of preventing the service from starting.
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -22,3 +23,26 @@ class Settings:
             database_direct_url=os.environ.get("DATABASE_DIRECT_URL"),
             gemini_api_key=os.environ.get("GEMINI_API_KEY"),
         )
+
+
+def load_env_file(path: str | Path = ".env") -> None:
+    """Populate the environment from a KEY=VALUE file, if one exists.
+
+    Deliberately hand-rolled rather than a dependency: values are taken
+    verbatim, so a Neon connection string containing `&channel_binding=require`
+    survives intact. An unquoted shell `export` of the same string splits on the
+    `&` and backgrounds the command.
+
+    Existing environment variables always win, so the shell and the deployment
+    platform override the file rather than the other way round.
+    """
+    file = Path(path)
+    if not file.is_file():
+        return
+
+    for line in file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))

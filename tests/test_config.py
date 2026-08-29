@@ -17,3 +17,42 @@ def test_reads_gemini_api_key_from_environment(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     assert Settings.from_env().gemini_api_key == "test-key"
+
+
+from backend.config import load_env_file  # noqa: E402
+
+
+def test_loads_values_from_an_env_file(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text('# comment\n\nDATABASE_URL="postgresql://from-file/db"\n')
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    load_env_file(env_file)
+
+    assert Settings.from_env().database_url == "postgresql://from-file/db"
+
+
+def test_does_not_override_a_variable_already_in_the_environment(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DATABASE_URL=postgresql://from-file/db\n")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://from-shell/db")
+
+    load_env_file(env_file)
+
+    assert Settings.from_env().database_url == "postgresql://from-shell/db"
+
+
+def test_is_a_no_op_when_the_file_does_not_exist(tmp_path):
+    load_env_file(tmp_path / "absent")
+
+
+def test_keeps_ampersands_in_connection_strings_intact(tmp_path, monkeypatch):
+    # Neon URLs carry `&channel_binding=require`; an unquoted shell export
+    # would split on the `&` and background the command.
+    url = "postgresql://u:p@h/db?sslmode=require&channel_binding=require"
+    (tmp_path / ".env").write_text(f"DATABASE_URL={url}\n")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    load_env_file(tmp_path / ".env")
+
+    assert Settings.from_env().database_url == url
