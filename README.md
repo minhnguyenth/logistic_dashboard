@@ -217,11 +217,11 @@ additionally needs `DATABASE_URL` (the pooled endpoint) and skips without it.
 
 ## Deployment
 
-Vercel's FastAPI preset serves the whole app as a single function. The app is
-exported from root `app.py`, which imports the real application from
-`backend.app`; `app.frontend()` publishes `web/dist` to the CDN, and API routes
-take priority over it. There is no `vercel.json` rewrite — a rewrite would hand
-the function the *destination* path and every API route would 404.
+Vercel deploys the built React app from `web/dist` and exposes the FastAPI app
+through `api/index.py`. The API routes already include the `/api` prefix, so the
+static frontend can call the same relative paths locally and in production.
+There is no `vercel.json` rewrite — a rewrite would hand the function the
+*destination* path and every API route would 404.
 
 ## Environment variables
 
