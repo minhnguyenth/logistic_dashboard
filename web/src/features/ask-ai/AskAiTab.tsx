@@ -4,6 +4,7 @@ import { askQuestion } from '../../api/client'
 import type { AskResponse, DashboardFilters, MetaResponse } from '../../api/types'
 import { DataTable } from '../../components/DataTable'
 import { ExplainabilityPanel } from '../../components/ExplainabilityPanel'
+import { ForecastExplainabilityPanel } from '../../components/ForecastExplainabilityPanel'
 import { ForecastChart, PlotlyChart } from '../../components/PlotlyChart'
 import { OrchestrationPanel } from './OrchestrationPanel'
 
@@ -146,6 +147,7 @@ export function AskAiTab({ meta, filters }: AskAiTabProps) {
               </header>
               <ForecastChart result={forecast} />
               <p className="forecast__text">{forecast.methodology}</p>
+              <ForecastExplainabilityPanel explain={forecast.explainability} />
             </section>
           )}
 

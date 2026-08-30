@@ -110,3 +110,37 @@ def test_the_wire_schema_avoids_constructs_gemini_does_not_document():
 
     assert "oneOf" not in text
     assert "discriminator" not in text
+
+
+@pytest.mark.parametrize(
+    "route", ["clarification", "unsupported"]
+)
+def test_model_prose_stating_a_figure_is_replaced(route):
+    """Clarification and unsupported are the routes where nothing is computed,
+    so any figure in the model's own words is fabricated by definition."""
+    plan = to_plan(
+        InterpretedRoute(route=route, reason="The on-time rate is 97.3% so this is fine.")
+    )
+
+    assert "97.3" not in plan.reason
+    assert plan.reason
+
+
+def test_model_prose_without_a_figure_is_kept():
+    plan = to_plan(
+        InterpretedRoute(route="unsupported", reason="The dataset has no cost column.")
+    )
+
+    assert plan.reason == "The dataset has no cost column."
+
+
+def test_options_naming_a_figure_are_dropped_individually():
+    plan = to_plan(
+        InterpretedRoute(
+            route="clarification",
+            reason="Which measure did you mean?",
+            options=["FedEx at 88.1%", "lowest delay rate"],
+        )
+    )
+
+    assert plan.options == ["lowest delay rate"]

@@ -68,3 +68,26 @@ def test_response_describes_the_chart_it_expects_to_be_drawn(client):
         "y": "quantity",
         "series": "observed_vs_forecast",
     }
+
+
+def test_a_forecast_explains_itself_like_every_other_surface(client):
+    """The spec asks for filters, metric, dimension, query plan and underlying
+    data on *every* answer or chart. The forecast previously published those as
+    prose only, which made it the one surface a reviewer could not inspect."""
+    explain = client.get("/api/forecast", params={"target": "CRAYON"}).json()["explainability"]
+
+    assert explain["metric_label"] and explain["metric_definition"]
+    assert explain["dimension"] == "product_category"
+    assert explain["training_window"]["start"] == "2025-01-01"
+    assert explain["filters_applied"] == {}
+    assert explain["ignored_filters"] == ["carrier", "date range"]
+    assert len(explain["query_plan"]) >= 3
+    assert (explain["history_points"], explain["forecast_points"]) == (12, 4)
+
+
+def test_a_sku_fallback_appears_in_the_forecast_query_plan(client):
+    explain = client.get(
+        "/api/forecast", params={"target": "CRAYON-0008", "target_type": "sku"}
+    ).json()["explainability"]
+
+    assert any("CRAYON-0008" in step for step in explain["query_plan"])

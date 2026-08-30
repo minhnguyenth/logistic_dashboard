@@ -13,6 +13,7 @@ from typing import Literal
 import psycopg
 from pydantic import BaseModel
 
+from backend.analytics.spec import ResolvedWindow
 from backend.forecasting.model import DEFAULT_WINDOW, moving_average_forecast
 from backend.forecasting.series import (
     MonthPoint,
@@ -58,6 +59,27 @@ class Fallback(BaseModel):
     reason: str
 
 
+class ForecastExplainability(BaseModel):
+    """The same account of itself that every query result gives.
+
+    A forecast has filters, a metric, a dimension and a computation path just as
+    a query does; publishing them only as prose left this the one surface a
+    reviewer could not inspect the way they inspect the rest.
+    """
+
+    metric: str = "monthly_quantity"
+    metric_label: str = "Monthly order quantity"
+    metric_definition: str
+    dimension: str
+    target: str
+    training_window: ResolvedWindow
+    filters_applied: dict[str, list[str]]
+    ignored_filters: list[str]
+    query_plan: list[str]
+    history_points: int
+    forecast_points: int
+
+
 class ForecastChartConfig(BaseModel):
     """How to draw a forecast. Fixed, not selected.
 
@@ -94,6 +116,7 @@ class ForecastResult(BaseModel):
     methodology: str
     fallback: Fallback | None = None
     chart: ForecastChartConfig = ForecastChartConfig()
+    explainability: ForecastExplainability
 
 
 def _series(
@@ -207,6 +230,23 @@ def run_forecast(
     total_forecast = sum(point.forecast_quantity for point in points)
     total_recommended = sum(point.recommended_inventory for point in points)
 
+    plan = [
+        f"read logistics_orders, sum quantity by month where "
+        f"{'product_category' if resolved_type == 'category' else 'sku'} = {resolved_target}",
+        f"zero-fill every month from {history[0].month} to {last_month}",
+    ]
+    if fallback:
+        plan.insert(
+            0,
+            f"{fallback.requested_target} appears in {fallback.observed_months} months, below "
+            f"the {fallback.required_months} required; forecast its category instead",
+        )
+    plan.append(
+        f"forecast {horizon} months with a trailing {window}-month moving average, each "
+        f"forecast month feeding the next window"
+    )
+    plan.append(f"add a {buffer_pct:g}% buffer to each forecast month")
+
     return ForecastResult(
         requested_target=target,
         requested_target_type=target_type,
@@ -231,4 +271,23 @@ def run_forecast(
             resolved_type, resolved_target, horizon, window, buffer_pct, fallback
         ),
         fallback=fallback,
+        explainability=ForecastExplainability(
+            metric_definition=(
+                "Total ordered units per calendar month, zero-filled so a month with no "
+                "orders counts as zero demand rather than being skipped."
+            ),
+            dimension="product_category" if resolved_type == "category" else "sku",
+            target=resolved_target,
+            training_window=ResolvedWindow(
+                start=history[0].month,
+                end=last_month,
+                anchor=last_month,
+                label="the full available history",
+            ),
+            filters_applied={},
+            ignored_filters=["carrier", "date range"],
+            query_plan=plan,
+            history_points=len(history),
+            forecast_points=len(points),
+        ),
     )

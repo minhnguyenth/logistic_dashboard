@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import { forecastPath, get } from '../../api/client'
 import type { ForecastRequest, ForecastResult, MetaResponse } from '../../api/types'
+import { ForecastExplainabilityPanel } from '../../components/ForecastExplainabilityPanel'
 import { ForecastChart } from '../../components/PlotlyChart'
 import { SelectFilter } from '../../components/SelectFilter'
 import { useAsync } from '../../hooks/useAsync'
@@ -123,6 +124,7 @@ export function ForecastTab({ meta }: { meta: MetaResponse }) {
                 </h3>
               </header>
               <ForecastChart result={data} />
+              <ForecastExplainabilityPanel explain={data.explainability} />
             </section>
 
             <section className="card">

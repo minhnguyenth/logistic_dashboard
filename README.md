@@ -3,7 +3,11 @@
 AI-powered logistics analytics: dashboard KPIs, natural-language questions
 answered from computed data, and category-level demand forecasting.
 
-Full documentation lands with ticket 6. This covers running what exists today.
+**Live app: <https://logistic-dashboard-two.vercel.app>**
+
+No login required. The Ask AI tab falls back to a deterministic classifier when
+Gemini's free-tier quota is spent — it says so on screen when that happens, and
+the Dashboard, Forecast and Data tabs never use the model at all.
 
 ## Local development
 

@@ -155,6 +155,22 @@ export const FORECAST: ForecastResult = {
     'Monthly order quantity for CRAYON (category), zero-filled. Forecast by a trailing 3-month moving average.',
   fallback: null,
   chart: { chart_type: 'line', x: 'month', y: 'quantity', series: 'observed_vs_forecast' },
+  explainability: {
+    metric: 'monthly_quantity',
+    metric_label: 'Monthly order quantity',
+    metric_definition: 'Total ordered units per calendar month, zero-filled.',
+    dimension: 'product_category',
+    target: 'CRAYON',
+    training_window: {
+      start: '2025-01-01', end: '2025-12-01', anchor: '2025-12-01',
+      label: 'the full available history',
+    },
+    filters_applied: {},
+    ignored_filters: ['carrier', 'date range'],
+    query_plan: ['read logistics_orders, sum quantity by month where product_category = CRAYON'],
+    history_points: 12,
+    forecast_points: 4,
+  },
 }
 
 export const SKU_FALLBACK_FORECAST: ForecastResult = {

@@ -101,3 +101,14 @@ def test_grouping_words_map_to_their_dimension(dimension):
 
     assert route.metric is Metric.AVG_DELIVERY_DAYS
     assert route.dimension.value == dimension
+
+
+def test_a_forecast_without_a_target_asks_which_category():
+    """"How much inventory should I plan?" is one of the assignment's own
+    examples. The intent is clear and only the target is missing, so the
+    classifier asks rather than reporting the question as uninterpretable."""
+    route = route_for("How much inventory should I plan?")
+
+    assert route.route == "clarification"
+    assert "product category" in route.reason
+    assert "CRAYON" in route.options

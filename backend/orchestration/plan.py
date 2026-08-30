@@ -17,6 +17,7 @@ internally.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Annotated, Literal
 
@@ -40,6 +41,26 @@ Sort = Literal["value_desc", "value_asc", "label_asc"]
 
 class PlanError(ValueError):
     """A structurally valid envelope that does not describe a runnable route."""
+
+
+#: Clarification and unsupported routes are the only places model-authored prose
+#: reaches the user, and they are exactly the routes where nothing was computed.
+#: A figure in that text is therefore always fabricated, so any digit disqualifies
+#: the sentence and a deterministic one is used instead.
+_HAS_DIGIT = re.compile(r"\d")
+
+SAFE_REASON = {
+    "clarification": (
+        "That question does not say which measure to use, so answering it would mean "
+        "choosing one on your behalf."
+    ),
+    "unsupported": "That question cannot be answered from this dataset.",
+}
+
+
+def without_fabricated_figures(text: str, route: str) -> str:
+    """Replace model prose that states a figure, since none was computed."""
+    return SAFE_REASON[route] if _HAS_DIGIT.search(text) else text
 
 
 class InterpretedRoute(BaseModel):
@@ -162,6 +183,12 @@ def to_plan(envelope: InterpretedRoute) -> QueryRoute | ForecastRoute | Clarific
 
     if envelope.route == "clarification":
         return ClarificationRoute(
-            intent=envelope.intent, reason=envelope.reason, options=envelope.options
+            intent=envelope.intent,
+            reason=without_fabricated_figures(envelope.reason, "clarification"),
+            # An option naming a figure is a claim about data nobody queried.
+            options=[o for o in envelope.options if not _HAS_DIGIT.search(o)],
         )
-    return UnsupportedRoute(intent=envelope.intent, reason=envelope.reason)
+    return UnsupportedRoute(
+        intent=envelope.intent,
+        reason=without_fabricated_figures(envelope.reason, "unsupported"),
+    )

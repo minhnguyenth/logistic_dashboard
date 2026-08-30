@@ -146,6 +146,21 @@ export interface ForecastResult {
     reason: string
   } | null
   chart: ForecastChartConfig
+  explainability: ForecastExplainability
+}
+
+export interface ForecastExplainability {
+  metric: string
+  metric_label: string
+  metric_definition: string
+  dimension: string
+  target: string
+  training_window: ResolvedWindow
+  filters_applied: Record<string, string[]>
+  ignored_filters: string[]
+  query_plan: string[]
+  history_points: number
+  forecast_points: number
 }
 
 export interface ForecastChartConfig {

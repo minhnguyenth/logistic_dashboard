@@ -80,7 +80,16 @@ def classify(question: str, filter_values: dict[str, list[str]]) -> InterpretedR
     if FORECAST_HINTS.search(text):
         target_type, target = _forecast_target(text, question, filter_values)
         if not target:
-            return None
+            # "How much inventory should I plan?" is one of the spec's own
+            # examples. The intent is unmistakable and only the target is
+            # missing, so ask for it rather than giving up on the question.
+            categories = sorted(filter_values.get("product_category", []))
+            return InterpretedRoute(
+                route="clarification",
+                intent="forecast_target_missing",
+                reason="A forecast needs a product category.",
+                options=categories,
+            )
         horizon = HORIZON_PATTERN.search(text)
         return InterpretedRoute(
             route="forecast",
