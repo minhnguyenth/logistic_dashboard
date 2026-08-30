@@ -64,15 +64,57 @@ def test_an_unsupported_concept_returns_a_reason_and_no_data(client):
     assert body["query"] is None
 
 
-def test_an_empty_question_is_rejected(client):
-    assert ask(client, "").status_code == 422
-
-
-def test_an_oversized_question_is_rejected_before_any_work(client):
-    assert ask(client, "x" * (MAX_QUESTION_CHARS + 1)).status_code == 422
+def test_a_question_at_the_limit_is_accepted(client):
+    """The rejection side was covered; the boundary itself was not, and an
+    off-by-one there rejects a legitimate question."""
+    assert ask(client, "x" * MAX_QUESTION_CHARS).status_code == 200
 
 
 def test_the_endpoint_never_returns_sql(client):
     body = ask(client, "Which carrier has the highest delay rate?").text.lower()
 
     assert "select " not in body and "from logistics_orders" not in body
+
+
+class _UnusedConnection:
+    """Stands in for PostgreSQL and records whether a query was ever attempted."""
+
+    def __init__(self) -> None:
+        self.queried = False
+
+    def cursor(self, *args, **kwargs):
+        self.queried = True
+        raise AssertionError("a rejected request should never reach a query")
+
+
+@pytest.fixture
+def client_without_a_database(monkeypatch):
+    """The length cap belongs to `AskRequest`, so proving it should not need
+    PostgreSQL — otherwise the boundary goes unchecked in exactly the
+    environments that run the suite without one.
+
+    Note FastAPI resolves the connection dependency *before* it validates the
+    body, so a rejected request does open a connection. What it must never do
+    is run a query or call the model.
+    """
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    connection = _UnusedConnection()
+    app.dependency_overrides[routes_module.get_connection] = lambda: connection
+    yield TestClient(app), connection
+    app.dependency_overrides.clear()
+
+
+def test_an_oversized_question_is_rejected_without_running_a_query(client_without_a_database):
+    client, connection = client_without_a_database
+
+    response = ask(client, "x" * (MAX_QUESTION_CHARS + 1))
+
+    assert response.status_code == 422
+    assert not connection.queried
+
+
+def test_an_empty_question_is_rejected_without_running_a_query(client_without_a_database):
+    client, connection = client_without_a_database
+
+    assert ask(client, "").status_code == 422
+    assert not connection.queried

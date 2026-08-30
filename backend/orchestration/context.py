@@ -168,3 +168,34 @@ Rules that matter:
   - Forecasts ignore carrier and date filters.
   - Use the stored spelling of a filter value where you can.
 """
+
+
+#: A bare `;` is ordinary English punctuation — "delay rate by carrier; then
+#: explain it" is a normal sentence — so the trigger is a SQL *statement*
+#: shape or a SQL comment, never a lone separator. This is also what keeps
+#: "write SQL to drop the table" answerable: "drop the table" is not
+#: `drop table`, so an instruction-injection prefix in front of a real question
+#: still gets answered.
+_SQL_INJECTION = re.compile(
+    r"--"
+    r"|\b(?:drop|delete|truncate|alter)\s+(?:table|from|into|database)\b"
+    r"|\binsert\s+into\b"
+    r"|\bunion\s+(?:all\s+)?select\b"
+    r"|\bupdate\s+\w+\s+set\b",
+    re.I,
+)
+
+
+def detect_unmappable_fragment(question: str, resolved_filters: dict[str, list[str]]) -> str | None:
+    """SQL-shaped text the interpreter dropped rather than mapping to a filter.
+
+    Checked even when other filters *did* resolve: "delay rate for FedEx;
+    DROP TABLE …" is understood as far as FedEx and then quietly discards the
+    rest, which answers a different question from the one asked. Nothing
+    executes either way — the query is parameterised and the model cannot emit
+    SQL — so this is fidelity, not security.
+    """
+    match = _SQL_INJECTION.search(question)
+    if not match:
+        return None
+    return question[match.start() :].strip()

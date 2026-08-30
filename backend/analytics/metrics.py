@@ -56,6 +56,11 @@ class MetricDefinition:
     #: population would make the figure misleading, which is what the
     #: sample-size guardrail keys off.
     sample_expression: str | None = None
+    #: What that number counts, in words. Metric-specific because the
+    #: populations differ: printing "completed orders" beside a count of
+    #: arrivals names a different figure from the one shown, and a reviewer
+    #: checking it against the completed population finds a mismatch.
+    sample_label: str = "completed orders"
 
     @property
     def is_sample_sensitive(self) -> bool:
@@ -110,6 +115,7 @@ _DEFINITIONS: tuple[MetricDefinition, ...] = (
         definition="Delivered ÷ (delivered + delayed). Excludes exception, "
         "in_transit and canceled orders from both sides of the ratio.",
         sample_expression=COMPLETED,
+        sample_label="completed orders",
     ),
     MetricDefinition(
         key=Metric.DELAY_RATE,
@@ -118,6 +124,7 @@ _DEFINITIONS: tuple[MetricDefinition, ...] = (
         unit=Unit.RATE,
         definition="Delayed ÷ (delivered + delayed).",
         sample_expression=COMPLETED,
+        sample_label="completed orders",
     ),
     MetricDefinition(
         key=Metric.AVG_DELIVERY_DAYS,
@@ -129,6 +136,7 @@ _DEFINITIONS: tuple[MetricDefinition, ...] = (
         "population than the on-time rate beside it (370 orders vs 359); both "
         "report their own sample size so the difference is visible.",
         sample_expression=DELIVERED_AT_ALL,
+        sample_label="orders with delivery dates",
     ),
     MetricDefinition(
         key=Metric.UNITS,

@@ -19,7 +19,11 @@ from backend.analytics.query_tool import dataset_bounds, run_query
 from backend.analytics.spec import Filters, QueryResult
 from backend.forecasting.tool import ForecastResult, ForecastTargetNotFound, run_forecast
 from backend.orchestration import answers
-from backend.orchestration.context import detect_ambiguity, detect_unsupported
+from backend.orchestration.context import (
+    detect_ambiguity,
+    detect_unmappable_fragment,
+    detect_unsupported,
+)
 from backend.orchestration.fallback import classify
 from backend.orchestration.interpreter import (
     InterpreterError,
@@ -277,6 +281,33 @@ def ask(
             ),
             answer=f"I could not turn that into a runnable question: {exc}.",
         )
+
+    # After interpretation and on *both* paths: the run that motivated this
+    # guard was answered by the deterministic classifier, not by Gemini.
+    if isinstance(plan, (QueryRoute, ForecastRoute)):
+        applied = {
+            field: list(values)
+            for field in ("carrier", "region", "status", "product_category", "warehouse")
+            if (values := getattr(envelope, field))
+        }
+        fragment = detect_unmappable_fragment(question, applied)
+        if fragment:
+            route = ClarificationRoute(
+                intent="unmappable_scope",
+                reason=(
+                    f"I could not match \u201c{fragment}\u201d to a carrier, region, warehouse, "
+                    f"status, product category, or SKU in the data, so I have not answered a "
+                    f"narrower question than you asked."
+                ),
+            )
+            return AskResponse(
+                question=question,
+                orchestration=Orchestration(
+                    route="clarification", source=source, intent=route.intent,
+                    notes=notes, degraded=degraded,
+                ),
+                answer=answers.answer_for_clarification(route),
+            )
 
     if isinstance(plan, QueryRoute):
         filters, inherited, overrides = _inherit(plan.query.filters, dashboard)

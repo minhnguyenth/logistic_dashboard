@@ -33,8 +33,12 @@ def format_value(value: float | None, unit: Unit) -> str:
     return f"{value:,.0f}"
 
 
-def _sample(row: ResultRow) -> str:
-    return f" ({row.sample_size} completed orders)" if row.sample_size is not None else ""
+def _sample(row: ResultRow, definition) -> str:
+    """Name what the sample counts. `avg_delivery_days` counts arrivals, not
+    completed orders, and saying otherwise points at a different figure."""
+    if row.sample_size is None:
+        return ""
+    return f" ({row.sample_size} {definition.sample_label})"
 
 
 def _describe_bucket(row: ResultRow, granularity: str) -> str:
@@ -103,7 +107,8 @@ def answer_for_query(result: QueryResult) -> str:
     if explain.dimension is None and explain.granularity is None:
         return (
             f"{explain.metric_label} is {format_value(rows[0].value, unit)}"
-            f"{_sample(rows[0])} for {window.start} to {window.end}."
+            f"{_sample(rows[0], definition_for(explain.metric))} "
+            f"for {window.start} to {window.end}."
         )
 
     if explain.granularity is not None:
@@ -112,20 +117,22 @@ def answer_for_query(result: QueryResult) -> str:
     superlative = "lowest" if result.spec.sort == "value_asc" else "highest"
     top = rows[0]
     headline = result.headline
+    definition = definition_for(explain.metric)
+    sample_label = definition.sample_label
 
     if headline is not None and top.low_confidence and headline.label != top.label:
         return (
             f"{headline.label} has the {superlative} {explain.metric_label.lower()} among groups "
-            f"with at least {MIN_SAMPLE_SIZE} completed orders: "
-            f"{format_value(headline.value, unit)}{_sample(headline)}. "
+            f"with at least {MIN_SAMPLE_SIZE} {sample_label}: "
+            f"{format_value(headline.value, unit)}{_sample(headline, definition)}. "
             f"{top.label} is {superlative} overall at {format_value(top.value, unit)}, but on only "
-            f"{top.sample_size} completed orders, so it is marked low confidence."
+            f"{top.sample_size} {sample_label}, so it is marked low confidence."
         )
 
     subject = headline or top
     return (
         f"{subject.label} has the {superlative} {explain.metric_label.lower()} at "
-        f"{format_value(subject.value, unit)}{_sample(subject)}, "
+        f"{format_value(subject.value, unit)}{_sample(subject, definition)}, "
         f"across {len(rows)} {explain.dimension.value} groups."
     )
 
@@ -145,10 +152,11 @@ def caveats_for_query(result: QueryResult) -> list[str]:
 
     low = [row for row in rows if row.low_confidence]
     if low:
+        sample_label = definition_for(explain.metric).sample_label
         if explain.dimension is None and grain:
             caveats.append(
                 f"{len(low)} of {len(rows)} {grain}s have fewer than {MIN_SAMPLE_SIZE} "
-                f"completed orders, so per-{grain} figures move on very few orders."
+                f"{sample_label}, so per-{grain} figures move on very few orders."
             )
         else:
             names = sorted({row.label for row in low})
@@ -156,7 +164,7 @@ def caveats_for_query(result: QueryResult) -> list[str]:
             extra = len(names) - MAX_NAMED_GROUPS
             more = f" and {extra} more" if extra > 0 else ""
             caveats.append(
-                f"{len(names)} group(s) have fewer than {MIN_SAMPLE_SIZE} completed orders "
+                f"{len(names)} group(s) have fewer than {MIN_SAMPLE_SIZE} {sample_label} "
                 f"({shown}{more}); they are shown but excluded from the headline answer."
             )
 
