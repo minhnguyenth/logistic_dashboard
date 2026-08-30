@@ -10,9 +10,10 @@ through that gap and would have failed on the very first live request:
 
 Both are the kind of thing only a real call finds. This test makes exactly one.
 
-Skipped when no key is configured, so a fresh clone and CI still run the suite.
-Skipped rather than failed on a 429: an exhausted quota means the contract could
-not be checked, not that it is broken.
+Skipped when no key is configured, when the quota is spent, or when the API
+cannot be reached — in all three the contract is unchecked, not broken. A
+request the API *rejects* (a bad schema, a retired model) raises
+`InterpreterRejected` and fails, which is the case worth catching.
 """
 
 import pytest
@@ -21,6 +22,7 @@ from backend.analytics.timewindow import DatasetBounds
 from backend.config import Settings, load_env_file
 from backend.orchestration.interpreter import (
     InterpreterRateLimited,
+    InterpreterUnavailable,
     build_client,
     gemini_schema,
     interpret,
@@ -52,6 +54,11 @@ def test_the_shipped_schema_and_model_are_accepted_by_the_real_api(live_client):
         )
     except InterpreterRateLimited:
         pytest.skip("Gemini quota exhausted; the contract could not be checked")
+    except InterpreterUnavailable as exc:
+        # Cannot reach the API — offline, DNS, proxy. The contract is unchecked,
+        # not broken. A rejected request raises InterpreterRejected instead and
+        # is left to fail, which is the whole point of this test.
+        pytest.skip(f"Gemini unreachable; the contract could not be checked ({exc})")
 
     assert isinstance(envelope, InterpretedRoute)
     plan = to_plan(envelope)

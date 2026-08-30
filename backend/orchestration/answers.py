@@ -12,8 +12,11 @@ today and would stop agreeing the moment sorting changes.
 
 from __future__ import annotations
 
-from backend.analytics.metrics import Unit
+from backend.analytics.metrics import Unit, definition_for
 from backend.analytics.spec import MIN_SAMPLE_SIZE, QueryResult, ResultRow
+
+#: Naming every small group is noise once there are more than a handful.
+MAX_NAMED_GROUPS = 5
 from backend.forecasting.tool import ForecastResult
 from backend.orchestration.plan import ClarificationRoute, UnsupportedRoute
 
@@ -34,6 +37,60 @@ def _sample(row: ResultRow) -> str:
     return f" ({row.sample_size} completed orders)" if row.sample_size is not None else ""
 
 
+def _describe_bucket(row: ResultRow, granularity: str) -> str:
+    if row.bucket is None:
+        return row.label
+    return row.bucket.strftime("%Y-%m") if granularity in {"month", "quarter"} else row.bucket.isoformat()
+
+
+def _time_series_answer(result: QueryResult) -> str:
+    """Describe a series over time.
+
+    Two traps here. With a dimension *and* a grain the rows are series x bucket,
+    so counting rows counts neither. And a genuine 0.0% is a measurement, not a
+    gap — only `None` means the bucket had nothing to measure.
+    """
+    explain = result.explainability
+    rows = result.rows
+    unit = explain.unit
+    window = explain.resolved_window
+    grain = explain.granularity.value
+    definition = definition_for(explain.metric)
+
+    buckets = len({row.bucket for row in rows if row.bucket is not None}) or len(rows)
+    span = f"{buckets} {grain}s"
+    if explain.dimension is not None:
+        series = len({row.label for row in rows})
+        span = f"{series} {explain.dimension.value} series across {span}"
+
+    head = (
+        f"{explain.metric_label} by {grain} from {window.start} to {window.end}, {span}"
+    )
+
+    if definition.is_additive:
+        total = sum(row.value or 0 for row in rows)
+        sentence = f"{head}: {format_value(total, unit)} in total."
+    else:
+        measured = [row for row in rows if row.value is not None]
+        if measured:
+            peak = max(measured, key=lambda row: row.value)
+            low = min(measured, key=lambda row: row.value)
+            bucket = _describe_bucket(peak, grain)
+            where = f"{peak.label} in {bucket}" if explain.dimension is not None else f"in {bucket}"
+            sentence = (
+                f"{head}: {format_value(low.value, unit)} to "
+                f"{format_value(peak.value, unit)}, highest {where}."
+            )
+        else:
+            sentence = f"{head}: nothing to measure."
+
+    # `is None` rather than falsiness: a rate of 0.0% is a real observation.
+    missing = sum(1 for row in rows if row.value is None)
+    if missing:
+        sentence += f" {missing} of those have no data."
+    return sentence
+
+
 def answer_for_query(result: QueryResult) -> str:
     explain = result.explainability
     unit = explain.unit
@@ -50,16 +107,7 @@ def answer_for_query(result: QueryResult) -> str:
         )
 
     if explain.granularity is not None:
-        total = sum(row.value or 0 for row in rows)
-        empty = sum(1 for row in rows if not row.value)
-        sentence = (
-            f"{explain.metric_label} by {explain.granularity.value} from {window.start} to "
-            f"{window.end}: {format_value(total, unit)} across {len(rows)} "
-            f"{explain.granularity.value}s."
-        )
-        if empty:
-            sentence += f" {empty} of those {explain.granularity.value}s have none."
-        return sentence
+        return _time_series_answer(result)
 
     superlative = "lowest" if result.spec.sort == "value_asc" else "highest"
     top = rows[0]
@@ -83,28 +131,63 @@ def answer_for_query(result: QueryResult) -> str:
 
 
 def caveats_for_query(result: QueryResult) -> list[str]:
+    """Caveats derived from the result, never authored.
+
+    Three things this has to get right, each of which it previously got wrong:
+    a measured 0.0% is not missing data; rows are series x bucket when both a
+    dimension and a grain are present; and a time bucket is not a "group", so
+    listing fifty-two week-start dates as groups is noise.
+    """
     explain = result.explainability
+    rows = result.rows
+    grain = explain.granularity.value if explain.granularity else None
     caveats: list[str] = []
 
-    if any(row.low_confidence for row in result.rows):
-        small = [r.label for r in result.rows if r.low_confidence]
-        caveats.append(
-            f"{len(small)} group(s) have fewer than {MIN_SAMPLE_SIZE} completed orders "
-            f"({', '.join(small)}); they are shown but excluded from the headline answer."
-        )
+    low = [row for row in rows if row.low_confidence]
+    if low:
+        if explain.dimension is None and grain:
+            caveats.append(
+                f"{len(low)} of {len(rows)} {grain}s have fewer than {MIN_SAMPLE_SIZE} "
+                f"completed orders, so per-{grain} figures move on very few orders."
+            )
+        else:
+            names = sorted({row.label for row in low})
+            shown = ", ".join(names[:MAX_NAMED_GROUPS])
+            extra = len(names) - MAX_NAMED_GROUPS
+            more = f" and {extra} more" if extra > 0 else ""
+            caveats.append(
+                f"{len(names)} group(s) have fewer than {MIN_SAMPLE_SIZE} completed orders "
+                f"({shown}{more}); they are shown but excluded from the headline answer."
+            )
 
     if explain.truncated:
-        caveats.append(
-            f"Only the first {explain.row_limit} groups are shown; more exist."
-        )
+        caveats.append(f"Only the first {explain.row_limit} groups are shown; more exist.")
 
-    if explain.granularity is not None:
-        empty = sum(1 for row in result.rows if not row.value)
-        if empty and empty >= len(result.rows) / 3:
-            caveats.append(
-                f"{empty} of {len(result.rows)} buckets have no orders, so the series is sparse "
-                f"at {explain.granularity.value} granularity."
-            )
+    if grain:
+        definition = definition_for(explain.metric)
+        buckets = len({row.bucket for row in rows if row.bucket is not None}) or len(rows)
+        unit_label = "series points" if explain.dimension is not None else f"{grain}s"
+        population = len(rows) if explain.dimension is not None else buckets
+
+        # What counts as sparse depends on the metric. For a count, a run of
+        # zeros *is* the sparsity — seven quiet weeks is the point. For a rate,
+        # zero means orders completed and none were late, which is a
+        # measurement; only a NULL means there was nothing to measure.
+        if definition.is_additive:
+            quiet = sum(1 for row in rows if row.value == 0)
+            if quiet and quiet >= population / 3:
+                caveats.append(
+                    f"{quiet} of {population} {unit_label} had no "
+                    f"{explain.metric_label.lower()}, so the series is sparse at {grain} "
+                    f"granularity."
+                )
+        else:
+            missing = sum(1 for row in rows if row.value is None)
+            if missing and missing >= population / 3:
+                caveats.append(
+                    f"{missing} of {population} {unit_label} have no data, so the series is "
+                    f"sparse at {grain} granularity."
+                )
 
     return caveats
 

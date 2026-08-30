@@ -61,6 +61,15 @@ class MetricDefinition:
     def is_sample_sensitive(self) -> bool:
         return self.sample_expression is not None
 
+    @property
+    def is_additive(self) -> bool:
+        """Whether adding this metric across buckets means anything.
+
+        Counts and money add up. A rate or an average does not: summing twelve
+        monthly delay rates yields 180%, which is not a fact about anything.
+        """
+        return self.unit in (Unit.COUNT, Unit.CURRENCY)
+
 
 _DEFINITIONS: tuple[MetricDefinition, ...] = (
     MetricDefinition(

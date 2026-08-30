@@ -117,6 +117,10 @@ export function PlotlyChart({ result, height = 240 }: { result: QueryResult; hei
     const unit = explainability.unit
     const base = baseLayout(theme, height)
 
+    // A rate axis must read as a rate. Left alone Plotly ticks 0, 0.1, 0.2
+    // while the direct labels say 28.6%, putting two unit systems on one chart.
+    const valueAxis = unit === 'rate' ? { ...base.yaxis, tickformat: '.0%' } : base.yaxis
+
     if (chart.chart_type === 'line') {
       // A real date axis: Plotly labels by the spacing of the data, so a weekly
       // or daily series is not collapsed into repeated month names.
@@ -171,6 +175,9 @@ export function PlotlyChart({ result, height = 240 }: { result: QueryResult; hei
             direction: 'clockwise',
             textinfo: 'label+value',
             textposition: 'outside',
+            // Reserve room for leader lines; without it the smallest slices'
+            // labels are clipped by the card edge.
+            automargin: true,
             outsidetextfont: { ...FONT, color: theme.textSecondary },
             marker: {
               colors: labels.map((label) => theme.status[label] ?? theme.accent),
@@ -179,7 +186,14 @@ export function PlotlyChart({ result, height = 240 }: { result: QueryResult; hei
             hovertemplate: '%{label}<br>%{value} orders (%{percent})<extra></extra>',
           },
         ],
-        layout: { ...base, margin: { l: 8, r: 8, t: 8, b: 8 } },
+        layout: {
+          ...base,
+          margin: { l: 8, r: 8, t: 8, b: 8 },
+          // A legend as well as the labels: a clipped label must never leave a
+          // slice identified by colour alone.
+          showlegend: true,
+          legend: { orientation: 'h', y: -0.08, font: FONT },
+        },
       }
     }
 
@@ -214,7 +228,7 @@ export function PlotlyChart({ result, height = 240 }: { result: QueryResult; hei
           ),
         },
       ],
-      layout: base,
+      layout: { ...base, yaxis: valueAxis },
     }
   }, [rows, chart.chart_type, chart.series, explainability.unit, height, theme])
 

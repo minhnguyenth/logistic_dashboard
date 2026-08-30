@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 
 from backend.analytics.dimensions import LABELS, Dimension, Granularity
-from backend.analytics.metrics import DEFINITIONS
+from backend.analytics.metrics import DEFINITIONS, Metric
 from backend.analytics.spec import MIN_SAMPLE_SIZE
 from backend.analytics.timewindow import DatasetBounds, RelativeWindow
 from backend.forecasting.tool import DEFAULT_HORIZON, MAX_HORIZON, MIN_SKU_MONTHS
@@ -32,6 +32,22 @@ COLUMN_SEMANTICS: dict[str, str] = {
     ),
     "quantity": "Ordered units, from the source CSV.",
 }
+
+#: Order matters: the first metric phrase that appears wins, so more specific
+#: wording is listed before the general terms it contains.
+METRIC_PHRASES: tuple[tuple[str, Metric], ...] = (
+    (r"on[- ]time (delivery )?rate|on[- ]time", Metric.ON_TIME_RATE),
+    (r"delay rate|rate of delay", Metric.DELAY_RATE),
+    (r"average delivery (time|days)|avg delivery|how long.*deliver", Metric.AVG_DELIVERY_DAYS),
+    (r"delayed orders|orders.*(delayed|late)|delivered late|late orders|how many.*late",
+     Metric.DELAYED_ORDERS),
+    (r"delivered orders|orders delivered", Metric.DELIVERED_ORDERS),
+    (r"revenue|order value|sales", Metric.REVENUE),
+    (r"\bunits\b|quantity", Metric.UNITS),
+    (r"order volume|how many orders|number of orders|total orders|order count",
+     Metric.ORDER_VOLUME),
+)
+
 
 #: Concepts a reviewer might ask for that this dataset cannot answer. Matched
 #: against the question as a deterministic guard, so a model that routes one of
@@ -76,8 +92,21 @@ def detect_unsupported(question: str) -> str | None:
     return None
 
 
-def detect_ambiguity(question: str) -> tuple[str, list[str]] | None:
+def mentions_a_metric(question: str) -> bool:
     text = question.lower()
+    return any(re.search(pattern, text) for pattern, _ in METRIC_PHRASES)
+
+
+def detect_ambiguity(question: str) -> tuple[str, list[str]] | None:
+    """Ask only when the question genuinely does not pin down a measure.
+
+    "Best carrier" is ambiguous; "top carrier by delay rate" names its metric
+    and must not be sent back as a question. The guard is a safety net for
+    underspecified wording, not a filter on any sentence containing "top".
+    """
+    text = question.lower()
+    if mentions_a_metric(question):
+        return None
     for pattern, reason, options in AMBIGUOUS_PHRASES:
         if re.search(pattern, text):
             return reason, list(options)

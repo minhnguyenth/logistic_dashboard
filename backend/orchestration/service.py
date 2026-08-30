@@ -53,10 +53,22 @@ DEGRADATION_TEXT: dict[str, str] = {
     "invalid_output": "Gemini returned something this app could not use",
 }
 
-#: Question filters that a forecast ignores by design. Carrier has no bearing on
-#: demand, and clipping the training window to a dashboard date range would
-#: leave a trailing average averaging the wrong months.
-FORECAST_IGNORES = ("carrier", "date range")
+def forecast_ignores(dashboard: Filters) -> list[str]:
+    """Dashboard filters a forecast deliberately drops — and only those that
+    were actually set.
+
+    Carrier has no bearing on demand, and clipping the training window to a
+    dashboard date range would leave a trailing average averaging the wrong
+    months. Listing them when nothing was filtered makes the trace read as if
+    something was discarded, which costs it credibility.
+    """
+    default = Filters()
+    ignored = []
+    if dashboard.carrier:
+        ignored.append("carrier")
+    if dashboard.has_explicit_dates or dashboard.window != default.window:
+        ignored.append("date range")
+    return ignored
 
 
 class Orchestration(BaseModel):
@@ -313,7 +325,7 @@ def ask(
                 intent=plan.intent,
                 source=source,
                 structured_input=plan.model_dump(mode="json"),
-                ignored=list(FORECAST_IGNORES),
+                ignored=forecast_ignores(dashboard),
                 notes=notes,
                 degraded=degraded,
             ),

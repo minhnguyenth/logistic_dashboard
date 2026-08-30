@@ -87,6 +87,14 @@ class InterpreterRateLimited(InterpreterError):
     """Quota exhausted. The key is fine; there are no requests left."""
 
 
+class InterpreterRejected(InterpreterError):
+    """The API refused the request itself — a bad schema or a retired model.
+
+    Distinct from being unable to reach the API: this one means the contract is
+    broken and no amount of retrying will help.
+    """
+
+
 class InterpreterInvalidOutput(InterpreterError):
     """Returned something, but not a valid envelope."""
 
@@ -165,6 +173,8 @@ def interpret(
             raise InterpreterTimeout(str(exc)) from exc
         if "resource_exhausted" in message or "429" in message or "quota" in message:
             raise InterpreterRateLimited(str(exc)) from exc
+        if any(token in message for token in ("400", "404", "invalid_argument", "not_found")):
+            raise InterpreterRejected(str(exc)) from exc
         raise InterpreterUnavailable(str(exc)) from exc
 
     if not raw.strip():

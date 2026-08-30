@@ -5,6 +5,8 @@ fallback path — which is exactly what must keep working when the model is
 unreachable. The Gemini path is covered separately with a fake client.
 """
 
+import re
+
 import pytest
 
 from backend.analytics.query_tool import distinct_filter_values
@@ -251,3 +253,123 @@ def test_an_unanswerable_question_names_the_quota_in_the_answer_itself(db, value
     assert "quota is exhausted" in response.answer
     assert "Dashboard, Data and Forecast tabs are unaffected" in response.answer
     assert response.orchestration.degraded == "quota_exhausted"
+
+
+def test_a_rate_over_time_is_never_reported_as_a_sum(db, values):
+    """Summing twelve monthly delay rates produced "180.4%" as the headline.
+
+    A rate is not additive. The answer reports the shape of the series instead.
+    """
+    fake = FakeClient('{"route":"query","metric":"delay_rate","granularity":"month"}')
+    response = answer(db, values, "Show delay rate by month", client=fake)
+
+    assert "180" not in response.answer
+    assert "highest in" in response.answer
+    assert max(row.value for row in response.query.rows) < 1.0
+
+
+def test_a_count_over_time_is_still_totalled(db, values):
+    fake = FakeClient('{"route":"query","metric":"delayed_orders","granularity":"month"}')
+    response = answer(db, values, "Show delayed orders by month", client=fake)
+
+    assert "55 in total" in response.answer
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What is the top carrier by delay rate?",
+        "What is the worst carrier by average delivery time?",
+        "Which is the best carrier by order volume?",
+    ],
+)
+def test_a_superlative_that_names_its_metric_is_not_sent_back_as_a_question(db, values, question):
+    assert answer(db, values, question).orchestration.route == "query"
+
+
+@pytest.mark.parametrize("question", ["Who is the best carrier?", "What is warehouse efficiency?"])
+def test_a_superlative_without_a_metric_still_asks(db, values, question):
+    assert answer(db, values, question).orchestration.route == "clarification"
+
+
+def test_a_forecast_reports_no_ignored_filters_when_none_were_set(db, values):
+    response = answer(db, values, "Forecast demand for PAPER")
+
+    assert response.orchestration.ignored == []
+
+
+def test_a_forecast_reports_only_the_filters_actually_set(db, values):
+    response = answer(
+        db, values, "Forecast demand for PAPER", dashboard_filters=Filters(carrier=["DHL"])
+    )
+
+    assert response.orchestration.ignored == ["carrier"]
+
+
+def test_a_grouped_time_series_counts_series_and_buckets_separately(db, values):
+    """Rows are series x bucket. Counting rows counted neither: nine carriers
+    over twelve months reported "across 96 months"."""
+    fake = FakeClient(
+        '{"route":"query","metric":"delay_rate","dimension":"carrier","granularity":"month"}'
+    )
+    response = answer(db, values, "Delay rate by carrier by month", client=fake)
+
+    assert "96 months" not in response.answer
+    assert "carrier series across 12 months" in response.answer
+
+
+def test_a_grouped_peak_names_both_the_group_and_the_bucket(db, values):
+    fake = FakeClient(
+        '{"route":"query","metric":"delay_rate","dimension":"carrier","granularity":"month"}'
+    )
+    response = answer(db, values, "Delay rate by carrier by month", client=fake)
+
+    assert re.search(r"highest \w+ in \d{4}-\d{2}", response.answer), response.answer
+
+
+def test_a_measured_zero_is_not_reported_as_missing_data(db, values):
+    """A 0.0% delay rate is an observation: that month had completed orders and
+    none late. Only a NULL means there was nothing to measure."""
+    fake = FakeClient('{"route":"query","metric":"delay_rate","granularity":"month"}')
+    response = answer(db, values, "Delay rate by month", client=fake)
+    zero_months = [row for row in response.query.rows if row.value == 0.0]
+
+    assert zero_months, "expected at least one month with a real 0.0% rate"
+    assert "have no data" not in response.answer
+    # The same mistake lived in the caveats after being fixed in the answer.
+    assert not any("no data" in caveat for caveat in response.caveats)
+    assert not any("no orders" in caveat for caveat in response.caveats)
+
+
+def test_a_time_bucket_is_never_described_as_a_group(db, values):
+    """A weekly series has 53 buckets, not 53 groups, and listing the week-start
+    dates as group names filled the caveat with noise."""
+    fake = FakeClient('{"route":"query","metric":"delay_rate","granularity":"week"}')
+    response = answer(db, values, "Delay rate by week", client=fake)
+    caveats = " ".join(response.caveats)
+
+    assert "weeks have fewer than" in caveats
+    assert "group(s)" not in caveats
+    assert "2025-01-13" not in caveats
+
+
+def test_small_groups_are_summarised_rather_than_all_listed(db, values):
+    fake = FakeClient(
+        '{"route":"query","metric":"delay_rate","dimension":"carrier","granularity":"month"}'
+    )
+    response = answer(db, values, "Delay rate by carrier by month", client=fake)
+    caveats = " ".join(response.caveats)
+
+    assert "and 4 more" in caveats
+    assert caveats.count(",") < 10, "the caveat should not enumerate every group"
+
+
+def test_a_grouped_series_counts_points_not_buckets_in_its_caveat(db, values):
+    """96 rows is nine carriers over twelve months. Calling that 96 buckets was
+    the same series-versus-bucket confusion as in the answer text."""
+    fake = FakeClient(
+        '{"route":"query","metric":"delay_rate","dimension":"carrier","granularity":"month"}'
+    )
+    response = answer(db, values, "Delay rate by carrier by month", client=fake)
+
+    assert not any("96 buckets" in caveat for caveat in response.caveats)

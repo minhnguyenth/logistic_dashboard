@@ -17,6 +17,7 @@ import re
 from backend.analytics.dimensions import Dimension, Granularity
 from backend.analytics.metrics import Metric
 from backend.analytics.timewindow import RelativeWindow
+from backend.orchestration.context import METRIC_PHRASES
 from backend.orchestration.plan import InterpretedRoute
 from backend.orchestration.resolver import resolve_value
 
@@ -26,21 +27,6 @@ HORIZON_PATTERN = re.compile(r"next\s+(\d{1,2})\s*months?")
 FORECAST_HINTS = re.compile(
     r"\b(forecast|predict|projection|demand for|how much (inventory|stock)|"
     r"inventory (should|to) (i |we )?plan|plan (for )?inventory)\b"
-)
-
-#: Order matters: the first metric phrase that appears wins, so more specific
-#: wording is listed before the general terms it contains.
-METRIC_PHRASES: tuple[tuple[str, Metric], ...] = (
-    (r"on[- ]time (delivery )?rate|on[- ]time", Metric.ON_TIME_RATE),
-    (r"delay rate|rate of delay", Metric.DELAY_RATE),
-    (r"average delivery (time|days)|avg delivery|how long.*deliver", Metric.AVG_DELIVERY_DAYS),
-    (r"delayed orders|orders.*(delayed|late)|delivered late|late orders|how many.*late",
-     Metric.DELAYED_ORDERS),
-    (r"delivered orders|orders delivered", Metric.DELIVERED_ORDERS),
-    (r"revenue|order value|sales", Metric.REVENUE),
-    (r"\bunits\b|quantity", Metric.UNITS),
-    (r"order volume|how many orders|number of orders|total orders|order count",
-     Metric.ORDER_VOLUME),
 )
 
 GRAIN_PHRASES: tuple[tuple[str, Granularity], ...] = (

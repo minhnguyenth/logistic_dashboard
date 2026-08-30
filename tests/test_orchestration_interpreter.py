@@ -111,3 +111,22 @@ def test_the_response_schema_is_the_flat_envelope():
     schema = str(InterpretedRoute.model_json_schema())
 
     assert "oneOf" not in schema and "discriminator" not in schema
+
+
+def test_a_rejected_request_is_distinct_from_an_unreachable_api():
+    """A bad schema or a retired model is a broken contract, not an outage.
+
+    Both shipped as `InterpreterUnavailable`, so a contract test that skipped on
+    unreachability would have skipped past both defects it exists to catch.
+    """
+    from backend.orchestration.interpreter import InterpreterRejected
+
+    for message in ("400 INVALID_ARGUMENT unknown name additional_properties",
+                    "404 NOT_FOUND model is no longer available"):
+        with pytest.raises(InterpreterRejected):
+            run(FakeClient(error=RuntimeError(message)))
+
+
+def test_a_transport_failure_is_still_unavailable():
+    with pytest.raises(InterpreterUnavailable):
+        run(FakeClient(error=OSError("connection refused")))
