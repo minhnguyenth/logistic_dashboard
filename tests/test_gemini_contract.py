@@ -22,6 +22,7 @@ from backend.analytics.timewindow import DatasetBounds
 from backend.config import Settings, load_env_file
 from backend.orchestration.interpreter import (
     InterpreterRateLimited,
+    InterpreterTimeout,
     InterpreterUnavailable,
     build_client,
     gemini_schema,
@@ -54,6 +55,8 @@ def test_the_shipped_schema_and_model_are_accepted_by_the_real_api(live_client):
         )
     except InterpreterRateLimited:
         pytest.skip("Gemini quota exhausted; the contract could not be checked")
+    except InterpreterTimeout as exc:
+        pytest.skip(f"Gemini timed out; the contract could not be checked ({exc})")
     except InterpreterUnavailable as exc:
         # Cannot reach the API — offline, DNS, proxy. The contract is unchecked,
         # not broken. A rejected request raises InterpreterRejected instead and

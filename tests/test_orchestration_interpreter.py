@@ -279,3 +279,36 @@ def test_a_malformed_request_fails_on_the_first_model():
         chain.run()
 
     assert chain.tried == ["m-a"]
+
+
+TOO_SLOW = RuntimeError("504 DEADLINE_EXCEEDED Deadline expired before operation could complete")
+
+
+def test_a_slow_model_advances_the_chain():
+    """The chain leads with the newest model, which is also the slowest measured.
+    A timeout there must not cost the fast models behind it — one of them
+    answered the same question in 1.5s."""
+    chain = ChainClient(MODELS, {"m-a": TOO_SLOW})
+
+    chain.run()
+
+    assert chain.tried == ["m-a", "m-b"]
+
+
+def test_every_model_timing_out_is_reported_as_a_timeout():
+    from backend.orchestration.interpreter import InterpreterTimeout
+
+    chain = ChainClient(MODELS, dict.fromkeys(MODELS, TOO_SLOW))
+
+    with pytest.raises(InterpreterTimeout, match="Every Gemini model timed out"):
+        chain.run()
+
+    assert chain.tried == list(MODELS)
+
+
+def test_quota_then_timeout_still_reaches_a_healthy_model():
+    chain = ChainClient(MODELS, {"m-a": QUOTA, "m-b": TOO_SLOW})
+
+    chain.run()
+
+    assert chain.tried == list(MODELS)

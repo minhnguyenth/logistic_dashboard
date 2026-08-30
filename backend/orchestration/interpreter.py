@@ -146,7 +146,11 @@ class GeminiClient:
                 )
                 return response.text or ""
             except Exception as exc:
-                if _is_rate_limit(exc) or _is_missing_model(exc):
+                # Out of quota, gone, or too slow: all three are about *this*
+                # model, and the next one may be none of those. Measured, an
+                # exhausted model rejects in ~0.2s and the next healthy one
+                # answers in ~1.5s, so advancing is close to free.
+                if _is_rate_limit(exc) or _is_missing_model(exc) or _is_timeout(exc):
                     last_skippable = exc
                     continue
                 raise
@@ -157,6 +161,10 @@ class GeminiClient:
                 raise InterpreterRateLimited(
                     f"All Gemini models exhausted or rate-limited: {models}"
                 ) from last_skippable
+            if _is_timeout(last_skippable):
+                raise InterpreterTimeout(
+                    f"Every Gemini model timed out: {models}"
+                ) from last_skippable
             raise InterpreterRejected(
                 f"No configured Gemini model is available: {models}"
             ) from last_skippable
@@ -166,6 +174,11 @@ class GeminiClient:
 def _is_rate_limit(exc: Exception) -> bool:
     message = str(exc).lower()
     return "resource_exhausted" in message or "429" in message or "quota" in message
+
+
+def _is_timeout(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return isinstance(exc, TimeoutError) or "timeout" in message or "deadline" in message
 
 
 def _is_missing_model(exc: Exception) -> bool:
