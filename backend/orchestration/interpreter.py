@@ -122,7 +122,9 @@ class GeminiClient:
     def generate_json(self, *, system: str, question: str) -> str:
         from google.genai import types
 
-        last_rate_limit: Exception | None = None
+        # Reasons to try the next model rather than give up: this one is out of
+        # quota, or this one no longer exists.
+        last_skippable: Exception | None = None
         for model in self._models:
             try:
                 response = self._client.models.generate_content(
@@ -144,22 +146,38 @@ class GeminiClient:
                 )
                 return response.text or ""
             except Exception as exc:
-                if _is_rate_limit(exc):
-                    last_rate_limit = exc
+                if _is_rate_limit(exc) or _is_missing_model(exc):
+                    last_skippable = exc
                     continue
                 raise
 
-        if last_rate_limit is not None:
+        if last_skippable is not None:
             models = ", ".join(self._models)
-            raise InterpreterRateLimited(
-                f"All Gemini models exhausted or rate-limited: {models}"
-            ) from last_rate_limit
+            if _is_rate_limit(last_skippable):
+                raise InterpreterRateLimited(
+                    f"All Gemini models exhausted or rate-limited: {models}"
+                ) from last_skippable
+            raise InterpreterRejected(
+                f"No configured Gemini model is available: {models}"
+            ) from last_skippable
         raise InterpreterUnavailable("No Gemini models are configured.")
 
 
 def _is_rate_limit(exc: Exception) -> bool:
     message = str(exc).lower()
     return "resource_exhausted" in message or "429" in message or "quota" in message
+
+
+def _is_missing_model(exc: Exception) -> bool:
+    """Whether the failure is about *this* model rather than the request.
+
+    A retired or unavailable model is the chain's whole reason for existing:
+    `gemini-2.5-flash` was current when this code was written and closed to new
+    users by the time it first ran. A 400, by contrast, means the request itself
+    is malformed and would fail identically on every model, so it fails fast.
+    """
+    message = str(exc).lower()
+    return "404" in message or "not_found" in message or "no longer available" in message
 
 
 def build_client(

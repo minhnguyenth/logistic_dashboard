@@ -199,3 +199,83 @@ def test_a_rejected_request_is_distinct_from_an_unreachable_api():
 def test_a_transport_failure_is_still_unavailable():
     with pytest.raises(InterpreterUnavailable):
         run(FakeClient(error=OSError("connection refused")))
+
+
+class ChainClient:
+    """Real chain logic with a fake transport, so model selection is testable."""
+
+    def __init__(self, models, outcomes):
+        from backend.orchestration.interpreter import GeminiClient
+
+        self.client = GeminiClient.__new__(GeminiClient)
+        self.client._models = models
+        self.tried = []
+        tried, outcomes_ = self.tried, outcomes
+
+        class Models:
+            def generate_content(self, *, model, contents, config):
+                tried.append(model)
+                if outcomes_.get(model):
+                    raise outcomes_[model]
+                return type("R", (), {"text": '{"route":"query","metric":"total_orders"}'})()
+
+        self.client._client = type("C", (), {"models": Models()})()
+
+    def run(self):
+        return self.client.generate_json(system="", question="q")
+
+
+MODELS = ("m-a", "m-b", "m-c")
+QUOTA = RuntimeError("429 RESOURCE_EXHAUSTED quota exceeded")
+RETIRED = RuntimeError("404 NOT_FOUND This model is no longer available to new users")
+BAD_REQUEST = RuntimeError("400 INVALID_ARGUMENT unknown name additional_properties")
+
+
+def test_a_retired_model_advances_the_chain():
+    """`gemini-2.5-flash` was current when this code was written and closed to
+    new users by the time it first ran. A retired first model must not take the
+    healthy ones behind it down with it."""
+    chain = ChainClient(MODELS, {"m-a": RETIRED})
+
+    chain.run()
+
+    assert chain.tried == ["m-a", "m-b"]
+
+
+def test_quota_and_retirement_both_advance():
+    chain = ChainClient(MODELS, {"m-a": RETIRED, "m-b": QUOTA})
+
+    chain.run()
+
+    assert chain.tried == list(MODELS)
+
+
+def test_every_model_retired_reports_rejection_not_a_quota_problem():
+    from backend.orchestration.interpreter import InterpreterRejected
+
+    chain = ChainClient(MODELS, dict.fromkeys(MODELS, RETIRED))
+
+    with pytest.raises(InterpreterRejected, match="No configured Gemini model"):
+        chain.run()
+
+    assert chain.tried == list(MODELS)
+
+
+def test_every_model_out_of_quota_still_reports_rate_limiting():
+    from backend.orchestration.interpreter import InterpreterRateLimited
+
+    chain = ChainClient(MODELS, dict.fromkeys(MODELS, QUOTA))
+
+    with pytest.raises(InterpreterRateLimited, match="exhausted or rate-limited"):
+        chain.run()
+
+
+def test_a_malformed_request_fails_on_the_first_model():
+    """A 400 means our request is wrong, so it would fail identically on every
+    model. Retrying three more times would only add latency."""
+    chain = ChainClient(MODELS, {"m-a": BAD_REQUEST})
+
+    with pytest.raises(RuntimeError, match="400"):
+        chain.run()
+
+    assert chain.tried == ["m-a"]
