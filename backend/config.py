@@ -9,7 +9,38 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
+DEFAULT_GEMINI_MODELS = (
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+)
+DEFAULT_GEMINI_MODEL = DEFAULT_GEMINI_MODELS[0]
+
+
+def _gemini_models_from_env() -> tuple[str, ...]:
+    """Ordered model fallback chain.
+
+    `GEMINI_MODELS` is the explicit override. The old single `GEMINI_MODEL`
+    variable is kept only as an extra candidate, so a stale deployment value of
+    `gemini-3.6-flash` cannot keep the exhausted model ahead of the chain.
+    """
+    configured = os.environ.get("GEMINI_MODELS")
+    if configured:
+        models = tuple(
+            model.strip() for model in configured.split(",") if model.strip()
+        )
+        return models or DEFAULT_GEMINI_MODELS
+
+    extra = os.environ.get("GEMINI_MODEL")
+    if not extra:
+        return DEFAULT_GEMINI_MODELS
+
+    extra = extra.strip()
+    return (
+        *DEFAULT_GEMINI_MODELS,
+        *(model for model in (extra,) if model and model not in DEFAULT_GEMINI_MODELS),
+    )
 
 
 @dataclass(frozen=True)
@@ -17,18 +48,20 @@ class Settings:
     database_url: str | None = None
     database_direct_url: str | None = None
     gemini_api_key: str | None = None
-    #: Overridable because model names expire. `gemini-2.5-flash` was current
-    #: when this was written and closed to new users by the time it first ran,
-    #: so the next deprecation should be an env edit, not a code change.
+    #: Ordered fallback chain because model quotas are per model. The app tries
+    #: the first model, then advances only when the API reports rate limiting.
     gemini_model: str = DEFAULT_GEMINI_MODEL
+    gemini_models: tuple[str, ...] = DEFAULT_GEMINI_MODELS
 
     @staticmethod
     def from_env() -> "Settings":
+        models = _gemini_models_from_env()
         return Settings(
             database_url=os.environ.get("DATABASE_URL"),
             database_direct_url=os.environ.get("DATABASE_DIRECT_URL"),
             gemini_api_key=os.environ.get("GEMINI_API_KEY"),
-            gemini_model=os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL,
+            gemini_model=models[0],
+            gemini_models=models,
         )
 
 

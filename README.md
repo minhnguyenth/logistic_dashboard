@@ -254,7 +254,7 @@ the docs — `scripts/gemini_spike.py` re-runs the checks:
 | --- | --- |
 | A Pydantic discriminated union (`oneOf` + `discriminator` + `$defs`) is **rejected** | The flat envelope is required, not a preference |
 | `additionalProperties` is **rejected** with a 400 | `extra="forbid"` cannot be sent. `gemini_schema()` strips it and inlines `$ref`s; forbidding extras still holds where it matters, validating the *response*, which happens locally |
-| `gemini-2.5-flash` is **no longer available to new users** | The model is `gemini-3.6-flash` |
+| `gemini-2.5-flash` is **no longer available to new users** | The default model chain is `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, then `gemini-3.5-flash-lite` |
 | Latency is highly variable — most calls 2-4s, but individual calls hit 22s, 29s and 43s | The timeout is 45s, set for the tail. At the 6s I first guessed, a slow call would silently fall back |
 | Thinking roughly doubles latency for no better route | `thinking_level="low"` — routing is classification, not reasoning |
 
@@ -309,9 +309,11 @@ The response says *why* it fell back — a missing key, an exhausted quota, a
 timeout, or invalid output are four different problems and reporting the wrong
 one sends whoever reads it to fix the wrong thing.
 
-Gemini's free tier has a daily request quota. When it runs out the Ask AI tab
-keeps answering the supported questions from the classifier and reports
-"Gemini quota is exhausted".
+Gemini's free tier has request quotas per model. Ask AI tries
+`gemini-3.7-flash`, then `gemini-3.6-flash`, then `gemini-3.5-flash`, then
+`gemini-3.5-flash-lite` when a model reports quota exhaustion. When all
+configured Gemini models are exhausted, supported questions keep working from
+the deterministic classifier and report "Gemini quota is exhausted".
 
 The dashboard, Data tab and Forecast tab do not use Gemini at all and are
 unaffected by it being down.
@@ -428,6 +430,8 @@ needs it; the service boots without them.
 | `DATABASE_URL` | app runtime | Neon **pooled** endpoint (host contains `-pooler`) |
 | `DATABASE_DIRECT_URL` | schema + seed scripts | Neon direct endpoint |
 | `GEMINI_API_KEY` | question interpretation | Not required for the dashboard |
+| `GEMINI_MODELS` | question interpretation | Optional comma-separated model fallback chain; defaults to `gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite` |
+| `GEMINI_MODEL` | question interpretation | Legacy single-model setting; appended as an extra candidate unless `GEMINI_MODELS` is set |
 | `TEST_DATABASE_URL` | database tests | Optional; falls back to `DATABASE_DIRECT_URL` |
 
 No secrets are committed; `.env` is gitignored.

@@ -60,11 +60,34 @@ def test_keeps_ampersands_in_connection_strings_intact(tmp_path, monkeypatch):
 
 def test_gemini_model_defaults_when_unset(monkeypatch):
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("GEMINI_MODELS", raising=False)
 
-    assert Settings.from_env().gemini_model == "gemini-3.6-flash"
+    settings = Settings.from_env()
+
+    assert settings.gemini_model == "gemini-3.7-flash"
+    assert settings.gemini_models == (
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+    )
 
 
-def test_gemini_model_can_be_overridden_without_a_code_change(monkeypatch):
+def test_gemini_models_can_be_overridden_without_a_code_change(monkeypatch):
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.setenv("GEMINI_MODELS", "gemini-a, gemini-b")
+
+    settings = Settings.from_env()
+
+    assert settings.gemini_model == "gemini-a"
+    assert settings.gemini_models == ("gemini-a", "gemini-b")
+
+
+def test_legacy_gemini_model_is_only_an_extra_candidate(monkeypatch):
+    monkeypatch.delenv("GEMINI_MODELS", raising=False)
     monkeypatch.setenv("GEMINI_MODEL", "gemini-4.0-flash")
 
-    assert Settings.from_env().gemini_model == "gemini-4.0-flash"
+    settings = Settings.from_env()
+
+    assert settings.gemini_model == "gemini-3.7-flash"
+    assert settings.gemini_models[-1] == "gemini-4.0-flash"

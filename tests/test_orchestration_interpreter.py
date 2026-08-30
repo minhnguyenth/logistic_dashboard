@@ -1,5 +1,7 @@
 """Gemini interpretation and its failure modes — no network required."""
 
+import sys
+import types
 from datetime import date
 
 import pytest
@@ -8,7 +10,9 @@ from backend.analytics.metrics import Metric
 from backend.analytics.timewindow import DatasetBounds
 from backend.orchestration.interpreter import (
     MAX_QUESTION_CHARS,
+    GeminiClient,
     InterpreterInvalidOutput,
+    InterpreterRateLimited,
     InterpreterTimeout,
     InterpreterUnavailable,
     QuestionTooLong,
@@ -16,7 +20,9 @@ from backend.orchestration.interpreter import (
     interpret,
 )
 
-BOUNDS = DatasetBounds(first_order_date=date(2025, 1, 1), last_order_date=date(2025, 12, 30))
+BOUNDS = DatasetBounds(
+    first_order_date=date(2025, 1, 1), last_order_date=date(2025, 12, 30)
+)
 VALUES = {"carrier": ["DHL", "USPS"], "region": ["EU", "UK"]}
 
 
@@ -60,6 +66,69 @@ def test_no_key_is_a_distinct_failure_from_a_bad_answer():
 def test_build_client_returns_nothing_without_a_key():
     assert build_client(None) is None
     assert build_client("") is None
+
+
+def fake_google_genai(monkeypatch, responses):
+    seen = []
+
+    class FakeModels:
+        def generate_content(self, *, model, contents, config):
+            seen.append(model)
+            response = responses[model]
+            if isinstance(response, Exception):
+                raise response
+            return types.SimpleNamespace(text=response)
+
+    class FakeClient:
+        def __init__(self, *, api_key):
+            self.api_key = api_key
+            self.models = FakeModels()
+
+    fake_types = types.SimpleNamespace(
+        GenerateContentConfig=lambda **kwargs: kwargs,
+        ThinkingConfig=lambda **kwargs: kwargs,
+        HttpOptions=lambda **kwargs: kwargs,
+    )
+    google = types.ModuleType("google")
+    genai = types.ModuleType("google.genai")
+    genai.Client = FakeClient
+    genai.types = fake_types
+    google.genai = genai
+    monkeypatch.setitem(sys.modules, "google", google)
+    monkeypatch.setitem(sys.modules, "google.genai", genai)
+    return seen
+
+
+def test_gemini_client_tries_the_next_model_when_quota_is_exhausted(monkeypatch):
+    seen = fake_google_genai(
+        monkeypatch,
+        {
+            "gemini-3.7-flash": RuntimeError("429 RESOURCE_EXHAUSTED"),
+            "gemini-3.6-flash": '{"route":"query","metric":"total_orders"}',
+        },
+    )
+    client = GeminiClient("key", ("gemini-3.7-flash", "gemini-3.6-flash"))
+
+    assert client.generate_json(system="route", question="orders") == (
+        '{"route":"query","metric":"total_orders"}'
+    )
+    assert seen == ["gemini-3.7-flash", "gemini-3.6-flash"]
+
+
+def test_gemini_client_reports_rate_limited_after_every_model_is_exhausted(monkeypatch):
+    seen = fake_google_genai(
+        monkeypatch,
+        {
+            "gemini-3.7-flash": RuntimeError("429 RESOURCE_EXHAUSTED"),
+            "gemini-3.6-flash": RuntimeError("quota exhausted"),
+        },
+    )
+    client = GeminiClient("key", ("gemini-3.7-flash", "gemini-3.6-flash"))
+
+    with pytest.raises(InterpreterRateLimited, match="All Gemini models"):
+        client.generate_json(system="route", question="orders")
+
+    assert seen == ["gemini-3.7-flash", "gemini-3.6-flash"]
 
 
 def test_a_timeout_is_typed_as_a_timeout():

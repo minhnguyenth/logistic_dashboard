@@ -40,7 +40,7 @@ def live_client():
     settings = Settings.from_env()
     if not settings.gemini_api_key:
         pytest.skip("set GEMINI_API_KEY to verify the live Gemini contract")
-    return build_client(settings.gemini_api_key, settings.gemini_model)
+    return build_client(settings.gemini_api_key, settings.gemini_models)
 
 
 def test_the_shipped_schema_and_model_are_accepted_by_the_real_api(live_client):

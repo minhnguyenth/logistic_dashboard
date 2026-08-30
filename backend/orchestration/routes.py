@@ -65,5 +65,5 @@ def query(request: AskRequest, connection: Connection) -> AskResponse:
         connection,
         filter_values=distinct_filter_values(connection),
         dashboard_filters=dashboard,
-        client=build_client(settings.gemini_api_key, settings.gemini_model),
+        client=build_client(settings.gemini_api_key, settings.gemini_models),
     )

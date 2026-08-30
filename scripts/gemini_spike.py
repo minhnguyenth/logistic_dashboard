@@ -29,7 +29,6 @@ from pydantic import BaseModel, Field  # noqa: E402
 from backend.analytics.spec import QuerySpec  # noqa: E402
 from backend.config import Settings, load_env_file  # noqa: E402
 from backend.orchestration.interpreter import (  # noqa: E402
-    MODEL,
     TIMEOUT_SECONDS,
     gemini_schema,
 )
@@ -58,10 +57,12 @@ Union = Annotated[QueryRoute | ForecastRoute, Field(discriminator="route")]
 
 def main() -> int:
     load_env_file()
-    key = Settings.from_env().gemini_api_key
+    settings = Settings.from_env()
+    key = settings.gemini_api_key
     if not key:
         print("GEMINI_API_KEY is not set. Populate .env and re-run.", file=sys.stderr)
         return 1
+    model = settings.gemini_model
 
     from google import genai
     from google.genai import types
@@ -72,19 +73,20 @@ def main() -> int:
     def call(schema, question):
         started = time.perf_counter()
         response = client.models.generate_content(
-            model=MODEL,
+            model=model,
             contents=question,
             config=types.GenerateContentConfig(
                 system_instruction=system,
                 response_mime_type="application/json",
                 response_schema=schema,
-            thinking_config=types.ThinkingConfig(thinking_level="low"),
+                thinking_config=types.ThinkingConfig(thinking_level="low"),
                 temperature=0.0,
             ),
         )
         return time.perf_counter() - started, response.text
 
-    print(f"model: {MODEL}\n")
+    print(f"model: {model}")
+    print(f"fallback chain: {', '.join(settings.gemini_models)}\n")
 
     print("1. Flat envelope, sanitised (what ships)")
     timings = []

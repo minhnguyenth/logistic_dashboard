@@ -22,7 +22,7 @@ from backend.analytics.timewindow import DatasetBounds
 from backend.orchestration.context import build_system_prompt
 from backend.orchestration.plan import InterpretedRoute
 
-from backend.config import DEFAULT_GEMINI_MODEL
+from backend.config import DEFAULT_GEMINI_MODEL, DEFAULT_GEMINI_MODELS
 
 MODEL = DEFAULT_GEMINI_MODEL
 
@@ -112,35 +112,59 @@ class ModelClient(Protocol):
 class GeminiClient:
     """Thin adapter over google-genai."""
 
-    def __init__(self, api_key: str, model: str = MODEL) -> None:
+    def __init__(self, api_key: str, model: str | tuple[str, ...] = MODEL) -> None:
         from google import genai
 
         self._genai = genai
         self._client = genai.Client(api_key=api_key)
-        self._model = model
+        self._models = (model,) if isinstance(model, str) else model
 
     def generate_json(self, *, system: str, question: str) -> str:
         from google.genai import types
 
-        response = self._client.models.generate_content(
-            model=self._model,
-            contents=question,
-            config=types.GenerateContentConfig(
-                system_instruction=system,
-                response_mime_type="application/json",
-                response_schema=gemini_schema(InterpretedRoute),
-                max_output_tokens=MAX_OUTPUT_TOKENS,
-                temperature=0.0,
-                # Routing is a classification, not a reasoning task. Left at the
-                # default, thinking roughly doubled latency for no better route.
-                thinking_config=types.ThinkingConfig(thinking_level="low"),
-                http_options=types.HttpOptions(timeout=int(TIMEOUT_SECONDS * 1000)),
-            ),
-        )
-        return response.text or ""
+        last_rate_limit: Exception | None = None
+        for model in self._models:
+            try:
+                response = self._client.models.generate_content(
+                    model=model,
+                    contents=question,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system,
+                        response_mime_type="application/json",
+                        response_schema=gemini_schema(InterpretedRoute),
+                        max_output_tokens=MAX_OUTPUT_TOKENS,
+                        temperature=0.0,
+                        # Routing is classification, not a reasoning task. Left
+                        # at the default, thinking roughly doubled latency.
+                        thinking_config=types.ThinkingConfig(thinking_level="low"),
+                        http_options=types.HttpOptions(
+                            timeout=int(TIMEOUT_SECONDS * 1000)
+                        ),
+                    ),
+                )
+                return response.text or ""
+            except Exception as exc:
+                if _is_rate_limit(exc):
+                    last_rate_limit = exc
+                    continue
+                raise
+
+        if last_rate_limit is not None:
+            models = ", ".join(self._models)
+            raise InterpreterRateLimited(
+                f"All Gemini models exhausted or rate-limited: {models}"
+            ) from last_rate_limit
+        raise InterpreterUnavailable("No Gemini models are configured.")
 
 
-def build_client(api_key: str | None, model: str = MODEL) -> ModelClient | None:
+def _is_rate_limit(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return "resource_exhausted" in message or "429" in message or "quota" in message
+
+
+def build_client(
+    api_key: str | None, model: str | tuple[str, ...] = DEFAULT_GEMINI_MODELS
+) -> ModelClient | None:
     return GeminiClient(api_key, model) if api_key else None
 
 
@@ -171,7 +195,7 @@ def interpret(
         message = str(exc).lower()
         if "timeout" in message or "deadline" in message:
             raise InterpreterTimeout(str(exc)) from exc
-        if "resource_exhausted" in message or "429" in message or "quota" in message:
+        if _is_rate_limit(exc):
             raise InterpreterRateLimited(str(exc)) from exc
         if any(token in message for token in ("400", "404", "invalid_argument", "not_found")):
             raise InterpreterRejected(str(exc)) from exc
